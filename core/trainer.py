@@ -9,42 +9,9 @@ from tqdm import tqdm
 import numpy as np
 from typing import Dict, Any
 from data.data_loader import create_data_loaders
-from models.conditional_diffusion import get_conditional_diffusion
+from models.rpg_diffusion import RPGDiffusion
+from utils.tools import EMA
 
-
-class EMA:
-    """指数移动平均"""
-    
-    def __init__(self, model, decay=0.9999):
-        self.model = model
-        self.decay = decay
-        self.shadow = {}
-        self.backup = {}
-        
-        # 注册影子参数
-        for name, param in model.named_parameters():
-            if param.requires_grad:
-                self.shadow[name] = param.data.clone()
-    
-    def update(self):
-        """更新影子参数"""
-        for name, param in self.model.named_parameters():
-            if param.requires_grad:
-                self.shadow[name] = self.decay * self.shadow[name] + (1 - self.decay) * param.data
-    
-    def apply_shadow(self):
-        """应用影子参数"""
-        for name, param in self.model.named_parameters():
-            if param.requires_grad:
-                self.backup[name] = param.data.clone()
-                param.data = self.shadow[name]
-    
-    def restore(self):
-        """恢复原始参数"""
-        for name, param in self.model.named_parameters():
-            if param.requires_grad:
-                param.data = self.backup[name]
-        self.backup = {}
 
 
 class Trainer:
@@ -76,11 +43,7 @@ class Trainer:
         
         # 模型
         print("初始化模型...")
-        self.model = get_conditional_diffusion(
-            cfg, 
-            num_seeds=self.dataset.get_num_seeds(),
-            num_tokens=self.dataset.get_num_tokens()
-        ).to(self.device)
+        self.model = RPGDiffusion(cfg).to(self.device)
         
         # 优化器
         self.optimizer = optim.AdamW(
@@ -146,20 +109,23 @@ class Trainer:
             # 移动到设备
             tokens = batch['tokens'].to(self.device)
             condition = batch['condition'].to(self.device)
-            seed_ids = batch['seed_id'].to(self.device)
+            seed_ids = batch['perm_state'].to(self.device)
             layer_indices = batch['layer_indices'].to(self.device)
             token_indices = batch['token_indices'].to(self.device)
             
+            # 准备输入 (B, L, C) -> (B, C, L)
+            x_0 = tokens.transpose(1, 2)
+
             # 前向传播
             if self.scaler is not None:
                 # 混合精度训练
                 with autocast():
                     loss_dict = self.model(
-                        tokens=tokens,
+                        x_0=x_0,
                         condition=condition,
-                        seed_ids=seed_ids,
                         layer_indices=layer_indices,
-                        token_indices=token_indices
+                        token_indices=token_indices,
+                        permutation_state=seed_ids
                     )
                     loss = loss_dict['loss']
                 

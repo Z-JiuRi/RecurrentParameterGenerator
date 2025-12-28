@@ -5,7 +5,7 @@ import numpy as np
 from tqdm import tqdm
 import pickle
 from data.data_loader import LoRADataset
-from models.conditional_diffusion import get_conditional_diffusion
+from models.rpg_diffusion import RPGDiffusion
 
 
 class Inferencer:
@@ -18,17 +18,13 @@ class Inferencer:
         # 加载数据集（仅用于获取信息）
         print("加载数据集信息...")
         self.dataset = LoRADataset(
-            root_dir=cfg.data.root_dir,
+            data_dir=cfg.data.data_dir,
             token_size=cfg.data.token_size
         )
         
         # 模型
         print("初始化模型...")
-        self.model = get_conditional_diffusion(
-            cfg,
-            num_seeds=self.dataset.get_num_seeds(),
-            num_tokens=self.dataset.get_num_tokens()
-        ).to(self.device)
+        self.model = RPGDiffusion(cfg).to(self.device)
         
         # 加载检查点
         self.load_checkpoint(cfg.inference.checkpoint_path)
@@ -103,14 +99,17 @@ class Inferencer:
             generated_tokens = self.model.sample(
                 condition=condition.to(self.device),
                 layer_indices=layer_indices,
-                token_in_layer_indices=token_in_layer_indices,
+                token_indices=token_in_layer_indices,
                 use_ddim=use_ddim,
                 ddim_steps=ddim_steps,
                 eta=0.0
-            )  # (batch_size, num_tokens, token_size)
+            )  # (batch_size, channels, seq_len)
+            
+            # 转置回 (batch_size, seq_len, token_size)
+            generated_tokens = generated_tokens.transpose(1, 2)
         
         # 重组为LoRA矩阵
-        lora_matrices = self.model.reconstruct_tokens(
+        lora_matrices = self.reconstruct_tokens(
             generated_tokens=generated_tokens,
             dataset_info=dataset_info
         )
@@ -133,10 +132,10 @@ class Inferencer:
         # 加载条件
         if seed is None:
             # 使用第一个seed
-            seed = list(self.dataset.seed_to_id.keys())[0]
+            seed = list(self.dataset.seed2id.keys())[0]
         
         condition_path = os.path.join(
-            self.cfg.data.root_dir,
+            self.cfg.data.data_dir,
             "conditions",
             seed,
             f"{dataid}.pth"
