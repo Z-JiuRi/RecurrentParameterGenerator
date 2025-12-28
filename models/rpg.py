@@ -1,4 +1,4 @@
-# models/rpg.py
+# models/rpg.py 根据条件，置换状态和位置编码生成原型
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -119,7 +119,7 @@ class RecurrentPrototypeGenerator(nn.Module):
         prototypes = self.prototype_proj(rnn_output)  # (batch_size, seq_len + 2, prototype_dim)
         
         # 只返回位置编码序列对应的原型
-        return prototypes[:, 2:, :]
+        return prototypes[:, 2:, :].transpose(1, 2)  # (batch_size, prototype_dim, seq_len)
 
 # # 测试代码
 # if __name__ == "__main__":

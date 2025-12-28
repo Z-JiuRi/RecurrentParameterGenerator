@@ -532,20 +532,3 @@ class UNet(nn.Module):
         x = self.final_conv(x)
         
         return x
-
-
-def get_unet(cfg) -> nn.Module:
-    """根据配置获取UNet模型"""
-    
-    return UNet(
-        dim=                    cfg.model.unet.dim,
-        layer_channels=         cfg.model.unet.layer_channels,
-        init_ch=                cfg.model.unet.init_ch,
-        final_ch=               cfg.model.unet.final_ch,
-        cond_dim=               cfg.model.fused_cond_dim,
-        self_condition=         cfg.model.unet.self_condition,
-        num_res_blocks=         cfg.model.unet.num_res_blocks,
-        attention_resolutions=  cfg.model.unet.attention_resolutions,
-        dropout=                cfg.model.unet.dropout,
-        use_scale_shift_norm=   cfg.model.unet.use_scale_shift_norm
-    )

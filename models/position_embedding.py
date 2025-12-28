@@ -79,7 +79,7 @@ class LayerTokenPositionEmbedding(nn.Module):
         self.pe_fusion_type = pe_fusion_type
         
         # 层编码
-        self.layer_embedding = nn.Embedding(num_layers, hidden_dim)
+        self.layer_pos_embedding = nn.Embedding(num_layers, hidden_dim)
         
         # token位置编码
         if token_pe_type == "sinusoidal":
@@ -111,11 +111,9 @@ class LayerTokenPositionEmbedding(nn.Module):
         if layer_indices.dim() == 1:
             layer_indices = layer_indices.unsqueeze(0)
             token_in_layer_indices = token_in_layer_indices.unsqueeze(0)
-        
-        batch_size, seq_len = layer_indices.shape
-        
+                
         # 层编码
-        layer_emb = self.layer_embedding(layer_indices)  # (batch_size, seq_len, hidden_dim)
+        layer_emb = self.layer_pos_embedding(layer_indices)  # (batch_size, seq_len, hidden_dim)
         
         # token位置编码
         token_emb = self.token_pos_embedding(token_in_layer_indices)  # (batch_size, seq_len, hidden_dim)
@@ -129,16 +127,6 @@ class LayerTokenPositionEmbedding(nn.Module):
         
         return pos_emb
 
-
-def get_position_embedding(cfg):
-    """获取位置编码模块"""
-    return LayerTokenPositionEmbedding(
-        hidden_dim=cfg.model.rpg.hidden_dim,
-        num_layers=cfg.model.position.num_layers,  # 固定4个LoRA层
-        token_pe_type=cfg.model.position.token_pe_type,
-        pe_fusion_type=cfg.model.position.pe_fusion_type,
-        max_token_pos=cfg.model.position.max_token_pos
-    )
 
 # # 测试代码
 # if __name__ == "__main__":

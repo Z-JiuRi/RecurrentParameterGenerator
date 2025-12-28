@@ -11,40 +11,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from utils import plot_heatmap, plot_histogram
-
-def linear_beta_schedule(timesteps: int, beta_start: float = 0.0001, beta_end: float = 0.02) -> torch.Tensor:
-    """线性beta调度"""
-    return torch.linspace(beta_start, beta_end, timesteps)
-
-
-def cosine_beta_schedule(timesteps: int, s: float = 0.008) -> torch.Tensor:
-    """余弦beta调度"""
-    steps = timesteps + 1
-    x = torch.linspace(0, timesteps, steps)
-    alphas_cumprod = torch.cos(((x / timesteps) + s) / (1 + s) * math.pi * 0.5) ** 2
-    alphas_cumprod = alphas_cumprod / alphas_cumprod[0]
-    betas = 1 - (alphas_cumprod[1:] / alphas_cumprod[:-1])
-    return torch.clip(betas, 0.0001, 0.9999)
-
-
-def sigmoid_beta_schedule(timesteps: int, beta_start: float = 0.0001, beta_end: float = 0.02) -> torch.Tensor:
-    """Sigmoid beta调度"""
-    betas = torch.linspace(-6, 6, timesteps)
-    betas = torch.sigmoid(betas) * (beta_end - beta_start) + beta_start
-    return betas
-
-
-def get_beta_schedule(schedule_type: str, timesteps: int, **kwargs) -> torch.Tensor:
-    """获取beta调度"""
-    if schedule_type == "linear":
-        return linear_beta_schedule(timesteps, **kwargs)
-    elif schedule_type == "cosine":
-        return cosine_beta_schedule(timesteps)
-    elif schedule_type == "sigmoid":
-        return sigmoid_beta_schedule(timesteps, **kwargs)
-    else:
-        raise ValueError(f"Unknown beta schedule: {schedule_type}")
+from models.modules import get_beta_scheduler
 
 
 def extract(a: torch.Tensor, t: torch.Tensor, x_shape: Tuple[int, ...]) -> torch.Tensor:
@@ -56,44 +23,51 @@ def extract(a: torch.Tensor, t: torch.Tensor, x_shape: Tuple[int, ...]) -> torch
 
 class GaussianDiffusion(nn.Module):
     """
-    高斯扩散模型
-    
-    支持三种预测类型:
+    高斯扩散模型，支持三种预测类型:
     - eps: 预测噪声
     - x: 预测原始数据 (x_0)
     - v: 预测速度 (v-prediction)
+    
+    forward:
+        前向传播（训练时调用）
+        
+        Args:
+            x_0: 原始数据，shape: [batch_size, channels, seq_length]
+            proto: 原型，shape: [batch_size, channels, seq_length]
+            cond: 条件，shape: [batch_size, cond_dim]
+            noise: 噪声，shape: [batch_size, channels, seq_length]
+        
+        Returns:
+            loss_dict: 损失字典，包含'loss', 'mse', 'cos', 'euclidean'
     """
     
     def __init__(
         self,
-        model: nn.Module,
+        denoiser_model: nn.Module,
         timesteps: int = 1000,
-        beta_schedule: str = "cosine",
+        beta_scheduler: str = "cosine",
         beta_start: float = 0.0001,
         beta_end: float = 0.02,
         prediction_type: str = "eps",
-        loss_type: str = "mse",
     ):
         """
         Args:
-            model: 去噪网络 (UNet)
+            denoiser_model: 去噪网络 (UNet)
             timesteps: 扩散步数
-            beta_schedule: beta调度类型
+            beta_scheduler: beta调度类型
             beta_start: 线性调度起始值
             beta_end: 线性调度结束值
             prediction_type: 预测类型 ("eps", "x", "v")
-            loss_type: 损失类型 ("mse", "l1", "huber")
         """
         super().__init__()
         
-        self.model = model
+        self.denoiser_model = denoiser_model
         self.timesteps = timesteps
         self.prediction_type = prediction_type
-        self.loss_type = loss_type
 
         # 计算扩散参数
-        betas = get_beta_schedule(
-            beta_schedule, 
+        betas = get_beta_scheduler(
+            beta_scheduler, 
             timesteps,
             beta_start=beta_start,
             beta_end=beta_end
@@ -134,7 +108,14 @@ class GaussianDiffusion(nn.Module):
     ) -> torch.Tensor:
         """
         前向扩散过程：q(x_t | x_0)
-        x_t = sqrt(alpha_cumprod_t) * x_0 + sqrt(1 - alpha_cumprod_t) * noise
+        
+        Args:
+            x_0: 原始数据 (batch_size, channels, length)
+            t: 时间步 (batch_size,)
+            noise: 噪声 (batch_size, channels, length)
+        
+        Returns:
+            x_t: 扩散后的样本 (batch_size, channels, length)
         """
         if noise is None:
             noise = torch.randn_like(x_0)
@@ -150,7 +131,17 @@ class GaussianDiffusion(nn.Module):
         t: torch.Tensor, 
         eps: torch.Tensor
     ) -> torch.Tensor:
-        """从预测的噪声计算x_0"""
+        """
+        从预测的噪声计算x_0
+        
+        Args:
+            x_t: 扩散后的样本 (batch_size, channels, length)
+            t: 时间步 (batch_size,)
+            eps: 预测的噪声 (batch_size, channels, length)
+        
+        Returns:
+            x_0: 原始数据 (batch_size, channels, length)
+        """
         sqrt_recip_alphas_cumprod_t = extract(self.sqrt_recip_alphas_cumprod, t, x_t.shape)
         sqrt_recipm1_alphas_cumprod_t = extract(self.sqrt_recipm1_alphas_cumprod, t, x_t.shape)
         
@@ -162,7 +153,17 @@ class GaussianDiffusion(nn.Module):
         t: torch.Tensor, 
         v: torch.Tensor
     ) -> torch.Tensor:
-        """从预测的速度计算x_0"""
+        """
+        从预测的速度计算x_0
+        
+        Args:
+            x_t: 扩散后的样本 (batch_size, channels, length)
+            t: 时间步 (batch_size,)
+            v: 预测的速度 (batch_size, channels, length)
+        
+        Returns:
+            x_0: 原始数据 (batch_size, channels, length)
+        """
         sqrt_alphas_cumprod_t = extract(self.sqrt_alphas_cumprod, t, x_t.shape)
         sqrt_one_minus_alphas_cumprod_t = extract(self.sqrt_one_minus_alphas_cumprod, t, x_t.shape)
         
@@ -174,7 +175,17 @@ class GaussianDiffusion(nn.Module):
         t: torch.Tensor, 
         x_0: torch.Tensor
     ) -> torch.Tensor:
-        """从x_0计算噪声"""
+        """
+        从x_0计算噪声
+        
+        Args:
+            x_t: 扩散后的样本 (batch_size, channels, length)
+            t: 时间步 (batch_size,)
+            x_0: 原始数据 (batch_size, channels, length)
+        
+        Returns:
+            eps: 预测的噪声 (batch_size, channels, length)
+        """
         sqrt_alphas_cumprod_t = extract(self.sqrt_alphas_cumprod, t, x_t.shape)
         sqrt_one_minus_alphas_cumprod_t = extract(self.sqrt_one_minus_alphas_cumprod, t, x_t.shape)
         
@@ -186,7 +197,17 @@ class GaussianDiffusion(nn.Module):
         noise: torch.Tensor, 
         t: torch.Tensor
     ) -> torch.Tensor:
-        """计算v-prediction的目标"""
+        """
+        计算v-prediction的目标
+        
+        Args:
+            x_0: 原始数据 (batch_size, channels, length)
+            noise: 噪声 (batch_size, channels, length)
+            t: 时间步 (batch_size,)
+        
+        Returns:
+            v: 预测的速度 (batch_size, channels, length)
+        """
         sqrt_alphas_cumprod_t = extract(self.sqrt_alphas_cumprod, t, x_0.shape)
         sqrt_one_minus_alphas_cumprod_t = extract(self.sqrt_one_minus_alphas_cumprod, t, x_0.shape)
         
@@ -198,7 +219,19 @@ class GaussianDiffusion(nn.Module):
         x_t: torch.Tensor, 
         t: torch.Tensor
     ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-        """计算后验分布 q(x_{t-1} | x_t, x_0) 的均值和方差"""
+        """
+        计算后验分布 q(x_{t-1} | x_t, x_0) 的均值和方差
+        
+        Args:
+            x_0: 原始数据 (batch_size, channels, length)
+            x_t: 扩散后的样本 (batch_size, channels, length)
+            t: 时间步 (batch_size,)
+        
+        Returns:
+            posterior_mean: 后验分布的均值 (batch_size, channels, length)
+            posterior_variance: 后验分布的方差 (batch_size, channels, length)
+            posterior_log_variance: 后验分布的对数方差 (batch_size, channels, length)
+        """
         posterior_mean = (
             extract(self.posterior_mean_coef1, t, x_t.shape) * x_0 +
             extract(self.posterior_mean_coef2, t, x_t.shape) * x_t
@@ -212,30 +245,37 @@ class GaussianDiffusion(nn.Module):
         self, 
         x_t: torch.Tensor, 
         t: torch.Tensor, 
+        proto: torch.Tensor,
         cond: torch.Tensor,
     ) -> Tuple[torch.Tensor, torch.Tensor]:
         """
         获取模型预测
         
+        Args:
+            x_t: 扩散后的样本 (batch_size, channels, length)
+            t: 时间步 (batch_size,)
+            proto: 原型 (batch_size, channels, length)
+            cond: 条件 (batch_size, cond_dim)
+        
         Returns:
-            pred_noise: 预测的噪声
-            pred_x0: 预测的x_0
+            pred_noise: 预测的噪声 (batch_size, channels, length)
+            pred_x0: 预测的x_0 (batch_size, channels, length)
         """
-        model_output = self.model(x_t, t, cond)
+        model_output = self.denoiser_model(x_t, t, proto, cond)
         
         if self.prediction_type == "eps":
             pred_noise = model_output
             pred_x0 = self.predict_x0_from_eps(x_t, t, pred_noise)
-        
-        elif self.prediction_type == "x":
-            pred_x0 = model_output
-            pred_noise = self.predict_eps_from_x0(x_t, t, pred_x0)
         
         elif self.prediction_type == "v":
             v = model_output
             pred_x0 = self.predict_x0_from_v(x_t, t, v)
             pred_noise = self.predict_eps_from_x0(x_t, t, pred_x0)
         
+        elif self.prediction_type == "x":
+            pred_x0 = model_output
+            pred_noise = self.predict_eps_from_x0(x_t, t, pred_x0)
+
         else:
             raise ValueError(f"Unknown prediction type: {self.prediction_type}")
         
@@ -245,12 +285,25 @@ class GaussianDiffusion(nn.Module):
         self, 
         x_t: torch.Tensor, 
         t: torch.Tensor, 
+        proto: torch.Tensor,
         cond: torch.Tensor,
     ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
         """
         计算反向过程 p(x_{t-1} | x_t) 的均值和方差
+        
+        Args:
+            x_t: 扩散后的样本 (batch_size, channels, length)
+            t: 时间步 (batch_size,)
+            proto: 原型 (batch_size, channels, length)
+            cond: 条件 (batch_size, cond_dim)
+        
+        Returns:
+            model_mean: 模型预测的均值 (batch_size, channels, length)
+            posterior_variance: 后验分布的方差 (batch_size, channels, length)
+            posterior_log_variance: 后验分布的对数方差 (batch_size, channels, length)
+            pred_x0: 预测的x_0 (batch_size, channels, length)
         """
-        pred_noise, pred_x0 = self.model_predictions(x_t, t, cond)
+        pred_noise, pred_x0 = self.denoiser_model_predictions(x_t, t, proto, cond)
         
         model_mean, posterior_variance, posterior_log_variance = self.q_posterior_mean_variance(
             x_0=pred_x0, x_t=x_t, t=t
@@ -263,12 +316,24 @@ class GaussianDiffusion(nn.Module):
         self, 
         x_t: torch.Tensor, 
         t: torch.Tensor, 
+        proto: torch.Tensor,
         cond: torch.Tensor
     ) -> torch.Tensor:
-        """单步采样"""
+        """
+        单步采样
+        
+        Args:
+            x_t: 扩散后的样本 (batch_size, channels, length)
+            t: 时间步 (batch_size,)
+            proto: 原型 (batch_size, channels, length)
+            cond: 条件 (batch_size, cond_dim)
+        
+        Returns:
+            pred_x_prev: 预测的上一个时间步的样本 (batch_size, channels, length)
+        """
         b = x_t.shape[0]
         
-        model_mean, _, model_log_variance, _ = self.p_mean_variance(x_t=x_t, t=t, cond=cond)
+        model_mean, _, model_log_variance, _ = self.p_mean_variance(x_t=x_t, t=t, proto=proto, cond=cond)
         
         noise = torch.randn_like(x_t)
         
@@ -283,10 +348,23 @@ class GaussianDiffusion(nn.Module):
     def p_sample_loop(
         self, 
         shape: Tuple[int, ...],
+        proto: torch.Tensor,
         cond: torch.Tensor,
         return_intermediates: bool = False
     ) -> torch.Tensor:
-        """完整的采样循环"""
+        """
+        完整的采样循环
+        
+        Args:
+            shape: 样本形状 (batch_size, channels, length)
+            proto: 原型 (batch_size, channels, length)
+            cond: 条件 (batch_size, cond_dim)
+            return_intermediates: 是否返回中间结果
+        
+        Returns:
+            x: 采样结果 (batch_size, channels, length)
+            intermediates: 中间结果列表 (仅当return_intermediates=True时返回)
+        """
         device = self.betas.device
         b = shape[0]
         
@@ -297,7 +375,7 @@ class GaussianDiffusion(nn.Module):
         
         for t in reversed(range(self.timesteps)):
             t_batch = torch.full((b,), t, device=device, dtype=torch.long)
-            x = self.p_sample(x, t_batch, cond)
+            x = self.p_sample(x, t_batch, proto, cond)
             
             if return_intermediates:
                 intermediates.append(x)
@@ -310,12 +388,27 @@ class GaussianDiffusion(nn.Module):
     def ddim_sample(
         self,
         shape: Tuple[int, ...],
+        proto: torch.Tensor,
         cond: torch.Tensor,
         ddim_steps: int = 50,
         eta: float = 0.0,
         return_intermediates: bool = False
     ) -> torch.Tensor:
-        """DDIM采样"""
+        """
+        DDIM采样
+        
+        Args:
+            shape: 样本形状 (batch_size, channels, length)
+            proto: 原型 (batch_size, channels, length)
+            cond: 条件 (batch_size, cond_dim)
+            ddim_steps: DDIM步数 (int)
+            eta: DDIM随机性参数 (float)
+            return_intermediates: 是否返回中间结果 (bool)
+        
+        Returns:
+            x: 采样结果 (batch_size, channels, length)
+            intermediates: 中间结果列表 (仅当return_intermediates=True时返回)
+        """
         device = self.betas.device
         b = shape[0]
         
@@ -332,7 +425,7 @@ class GaussianDiffusion(nn.Module):
         for time, time_prev in time_pairs:
             t = torch.full((b,), time, device=device, dtype=torch.long)
             
-            pred_noise, pred_x0 = self.model_predictions(x, t, cond)
+            pred_noise, pred_x0 = self.denoiser_model_predictions(x, t, proto, cond)
             
             if time_prev < 0:
                 x = pred_x0
@@ -359,10 +452,8 @@ class GaussianDiffusion(nn.Module):
     @torch.no_grad()
     def sample(
         self,
-        batch_size: int,
+        proto: torch.Tensor,
         cond: torch.Tensor,
-        seq_length: int = 64,
-        channels: int = 1,
         use_ddim: bool = False,
         ddim_steps: int = 50,
         eta: float = 0.0
@@ -371,41 +462,45 @@ class GaussianDiffusion(nn.Module):
         采样接口
         
         Args:
-            batch_size: 批大小
+            batch_size: 批大小 (int)
+            proto: 原型 (batch_size, channels, length)
             cond: 条件，shape: [batch_size, cond_dim]
-            seq_length: 序列长度
-            channels: 通道数
-            use_ddim: 是否使用DDIM采样
-            ddim_steps: DDIM步数
-            eta: DDIM随机性参数
+            seq_length: 序列长度 (int)
+            channels: 通道数 (int)
+            use_ddim: 是否使用DDIM采样 (bool)
+            ddim_steps: DDIM步数 (int)
+            eta: DDIM随机性参数 (float)
+        
+        Returns:
+            x: 采样结果，shape: [batch_size, channels, seq_length]
         """
-        shape = (batch_size, channels, seq_length)
+        shape = proto.shape
         
         if use_ddim:
-            return self.ddim_sample(shape, cond, ddim_steps, eta)
+            return self.ddim_sample(shape, proto, cond, ddim_steps, eta)
         else:
-            return self.p_sample_loop(shape, cond)
+            return self.p_sample_loop(shape, proto, cond)
     
     def compute_loss(
         self,
         x_0: torch.Tensor,
         t: torch.Tensor,
+        proto: torch.Tensor,
         cond: torch.Tensor,
-        noise: Optional[torch.Tensor] = None,
-        exp_dir: Optional[str] = None,
-        filename: Optional[str] = None
+        noise: Optional[torch.Tensor] = None
     ) -> Dict[str, torch.Tensor]:
         """
         计算训练损失
         
         Args:
-            x_0: 原始数据，shape: [B, C, L]
-            t: 时间步，shape: [B]
-            cond: 条件，shape: [B, cond_dim]
-            noise: 噪声，shape: [B, C, L]
+            x_0: 原始数据，shape: [batch_size, channels, seq_length]
+            t: 时间步，shape: [batch_size]
+            proto: 原型 (batch_size, channels, length)
+            cond: 条件，shape: [batch_size, cond_dim]
+            noise: 噪声，shape: [batch_size, channels, seq_length]
         
         Returns:
-            损失字典
+            loss_dict: 损失字典，包含'loss', 'mse', 'cos', 'euclidean'
         """
         if noise is None:
             noise = torch.randn_like(x_0)
@@ -414,7 +509,7 @@ class GaussianDiffusion(nn.Module):
         x_t = self.q_sample(x_0, t, noise)
         
         # 模型预测
-        model_output = self.model(x_t, t, cond)
+        model_output = self.denoiser_model(x_t, t, proto, cond)
         
         # 计算目标
         if self.prediction_type == "eps":
@@ -427,27 +522,12 @@ class GaussianDiffusion(nn.Module):
             raise ValueError(f"Unknown prediction type: {self.prediction_type}")
         
         # 计算损失
-        if self.loss_type == "mse":
-            loss = F.mse_loss(model_output, target, reduction='none')
-        elif self.loss_type == "l1":
-            loss = F.l1_loss(model_output, target, reduction='none')
-        elif self.loss_type == "huber":
-            loss = F.smooth_l1_loss(model_output, target, reduction='none')
-        else:
-            raise ValueError(f"Unknown loss type: {self.loss_type}")
+        loss = F.mse_loss(model_output, target, reduction='none')
         
         loss = loss.mean()
         
-        
-        if filename is not None:
-            epoch = int(filename.split('_')[-1].split('.')[0])
-            if epoch == 1 or epoch % 50 == 0:
-                plot_heatmap(model_output, target, filename=f'{exp_dir}/results/heatmap/{filename}')
-                plot_histogram(model_output, target, filename=f'{exp_dir}/results/histogram/{filename}')
-        
         return {
             'loss': loss,
-            'mse': F.mse_loss(model_output, target).detach(),
             'cos': F.cosine_similarity(
                 model_output.view(model_output.shape[0], -1),
                 target.view(target.shape[0], -1),
@@ -457,24 +537,29 @@ class GaussianDiffusion(nn.Module):
                 model_output.view(model_output.shape[0], -1),
                 target.view(target.shape[0], -1),
                 p=2  # p=2 表示 L2 范数，即欧氏距离
-            ).mean().detach()
+            ).mean().detach(),
+            'pre': model_output,
+            'tgt': target,
         }
     
     def forward(
         self,
         x_0: torch.Tensor,
+        proto: torch.Tensor,
         cond: torch.Tensor,
-        noise: Optional[torch.Tensor] = None,
-        exp_dir: Optional[str] = None,
-        filename: Optional[str] = None
+        noise: Optional[torch.Tensor] = None
     ) -> Dict[str, torch.Tensor]:
         """
         前向传播（训练时调用）
         
         Args:
-            x_0: 原始数据
-            cond: 条件
-            noise: 可选的噪声
+            x_0: 原始数据，shape: [batch_size, channels, seq_length]
+            proto: 原型 (batch_size, channels, length)
+            cond: 条件，shape: [batch_size, cond_dim]
+            noise: 噪声，shape: [batch_size, channels, seq_length]
+        
+        Returns:
+            loss_dict: 损失字典，包含'loss', 'mse', 'cos', 'euclidean'
         """
         b = x_0.shape[0]
         device = x_0.device
@@ -482,102 +567,4 @@ class GaussianDiffusion(nn.Module):
         # 随机采样时间步
         t = torch.randint(0, self.timesteps, (b,), device=device, dtype=torch.long)
         
-        return self.compute_loss(x_0, t, cond, noise, exp_dir, filename)
-
-
-class ConditionalDiffusion(nn.Module):
-    """
-    带条件模块的完整扩散模型
-    整合位置编码、条件编码和扩散过程
-    """
-    
-    def __init__(
-        self,
-        model: nn.Module,
-        condition_module: nn.Module,
-        timesteps: int = 1000,
-        beta_schedule: str = "cosine",
-        prediction_type: str = "eps",
-        loss_type: str = "mse"
-    ):
-        super().__init__()
-        
-        self.condition_module = condition_module
-        
-        self.diffusion = GaussianDiffusion(
-            model=model,
-            timesteps=timesteps,
-            beta_schedule=beta_schedule,
-            prediction_type=prediction_type,
-            loss_type=loss_type
-        )
-    
-    def forward(
-        self,
-        x_0: torch.Tensor,
-        layer_ids: torch.Tensor,
-        row_ids: torch.Tensor,
-        external_cond: torch.Tensor,
-        noise: Optional[torch.Tensor] = None,
-        exp_dir: Optional[str] = None,
-        filename: Optional[str] = None
-    ) -> Dict[str, torch.Tensor]:
-        """
-        训练前向传播
-        
-        Args:
-            x_0: 原始数据 (tensor行)，shape: [B, 1, 64]
-            layer_ids: 层索引，shape: [B]
-            row_ids: 行索引，shape: [B]
-            external_cond: 外部条件，shape: [B, 512]
-        """
-        # 融合条件
-        cond = self.condition_module(layer_ids, row_ids, external_cond)
-        
-        # 扩散损失
-        return self.diffusion(x_0, cond, noise, exp_dir, filename)
-    
-    @torch.no_grad()
-    def sample(
-        self,
-        layer_ids: torch.Tensor,
-        row_ids: torch.Tensor,
-        external_cond: torch.Tensor,
-        use_ddim: bool = False,
-        ddim_steps: int = 50
-    ) -> torch.Tensor:
-        """
-        采样
-        
-        Args:
-            layer_ids: 层索引，shape: [B]
-            row_ids: 行索引，shape: [B]
-            external_cond: 外部条件，shape: [B, 512]
-        """
-        batch_size = layer_ids.shape[0]
-        
-        # 融合条件
-        cond = self.condition_module(layer_ids, row_ids, external_cond)
-        
-        # 采样
-        return self.diffusion.sample(
-            batch_size=batch_size,
-            cond=cond,
-            seq_length=64,
-            channels=1,
-            use_ddim=use_ddim,
-            ddim_steps=ddim_steps
-        )
-
-
-def get_diffusion(cfg, model: nn.Module, condition_module: nn.Module) -> nn.Module:
-    """根据配置获取扩散模型"""
-    
-    return ConditionalDiffusion(
-        model=              model,
-        condition_module=   condition_module,
-        timesteps=          cfg.diffusion.timesteps,
-        beta_schedule=      cfg.diffusion.beta_schedule,
-        prediction_type=    cfg.diffusion.prediction_type,
-        loss_type=          cfg.diffusion.loss_type
-    )
+        return self.compute_loss(x_0, t, proto, cond, noise)

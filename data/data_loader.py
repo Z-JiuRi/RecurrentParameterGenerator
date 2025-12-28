@@ -1,10 +1,7 @@
 # data/data_loader.py
-import os
 import torch
 from torch.utils.data import Dataset, DataLoader
-import glob
-from typing import Dict, List, Tuple
-import numpy as np
+from pathlib import Path
 
 
 class LoRADataset(Dataset):
@@ -27,59 +24,60 @@ class LoRADataset(Dataset):
         │   └── ...
         └── seed_1/
             └── ...
+    加载LoRA权重数据集
+    Args:
+        data_dir: 数据集根目录
+        token_size: 每个LoRA矩阵的token大小 (默认64)
     """
-    
-    def __init__(self, root_dir: str, token_size: int = 64):
-        self.root_dir = root_dir
+    def __init__(self, data_dir: str, token_size: int = 64):
+        self.data_dir = Path(data_dir)
         self.token_size = token_size
         
         # 收集所有数据样本
         self.samples = []
-        self.seed_to_id = {}
-        self.dataid_to_id = {}
+        self.seed2id = {}
+        self.dataid2id = {}
         
         # 扫描所有seed文件夹
-        condition_dir = os.path.join(root_dir, "conditions")
-        param_dir = os.path.join(root_dir, "params")
+        condition_dir = self.data_dir / "conditions"
+        param_dir = self.data_dir / "params"
         
-        if not os.path.exists(condition_dir) or not os.path.exists(param_dir):
-            raise ValueError(f"目录结构不正确: {root_dir}")
+        if not condition_dir.exists() or not param_dir.exists():
+            raise ValueError(f"目录结构不正确: {self.data_dir}")
         
         # 获取所有seed
-        seed_dirs = sorted([d for d in os.listdir(condition_dir) 
-                          if os.path.isdir(os.path.join(condition_dir, d))])
+        seed_dirs = sorted([d.name for d in condition_dir.iterdir() if d.is_dir()])
         
         # 创建seed到id的映射
         for i, seed in enumerate(seed_dirs):
-            self.seed_to_id[seed] = i
+            self.seed2id[seed] = i
         
         # 扫描所有数据样本
         sample_id = 0
         for seed in seed_dirs:
-            seed_condition_dir = os.path.join(condition_dir, seed)
-            seed_param_dir = os.path.join(param_dir, seed)
+            seed_condition_dir = condition_dir / seed
+            seed_param_dir = param_dir / seed
             
-            if not os.path.exists(seed_param_dir):
+            if not seed_param_dir.exists():
                 continue
-                
+            
             # 获取所有condition文件
-            condition_files = glob.glob(os.path.join(seed_condition_dir, "*.pth"))
+            condition_files = list(seed_condition_dir.glob("*.pth"))
             
             for cond_file in condition_files:
                 # 提取dataid
-                filename = os.path.basename(cond_file)
-                dataid = filename.replace(".pth", "")
+                dataid = cond_file.stem
                 
                 # 检查对应的参数文件是否存在
-                a1_file = os.path.join(seed_param_dir, f"{dataid}_a1.pth")
-                b1_file = os.path.join(seed_param_dir, f"{dataid}_b1.pth")
-                a2_file = os.path.join(seed_param_dir, f"{dataid}_a2.pth")
-                b2_file = os.path.join(seed_param_dir, f"{dataid}_b2.pth")
+                a1_file = seed_param_dir / f"{dataid}_a1.pth"
+                b1_file = seed_param_dir / f"{dataid}_b1.pth"
+                a2_file = seed_param_dir / f"{dataid}_a2.pth"
+                b2_file = seed_param_dir / f"{dataid}_b2.pth"
                 
-                if all(os.path.exists(f) for f in [a1_file, b1_file, a2_file, b2_file]):
+                if all(f.exists() for f in [a1_file, b1_file, a2_file, b2_file]):
                     self.samples.append({
                         'seed': seed,
-                        'seed_id': self.seed_to_id[seed],
+                        'seed_id': self.seed2id[seed],
                         'dataid': dataid,
                         'condition_path': cond_file,
                         'a1_path': a1_file,
@@ -88,14 +86,14 @@ class LoRADataset(Dataset):
                         'b2_path': b2_file
                     })
                     
-                    if dataid not in self.dataid_to_id:
-                        self.dataid_to_id[dataid] = len(self.dataid_to_id)
+                    if dataid not in self.dataid2id:
+                        self.dataid2id[dataid] = len(self.dataid2id)
                     
                     sample_id += 1
         
         print(f"加载了 {len(self.samples)} 个样本")
-        print(f"Seed数量: {len(self.seed_to_id)}")
-        print(f"DataID数量: {len(self.dataid_to_id)}")
+        print(f"Seed数量: {len(self.seed2id)}")
+        print(f"DataID数量: {len(self.dataid2id)}")
         
         # 计算每个矩阵的token数量
         self.num_tokens_per_layer = {
@@ -126,7 +124,7 @@ class LoRADataset(Dataset):
     def __len__(self):
         return len(self.samples)
     
-    def _load_tensor(self, path: str) -> torch.Tensor:
+    def _load_tensor(self, path: Path) -> torch.Tensor:
         """加载.pth文件"""
         return torch.load(path, map_location='cpu', weights_only=True)
     
@@ -193,7 +191,7 @@ class LoRADataset(Dataset):
     
     def get_num_seeds(self):
         """获取seed数量"""
-        return len(self.seed_to_id)
+        return len(self.seed2id)
     
     def get_num_tokens(self):
         """获取总token数"""
@@ -211,7 +209,7 @@ class LoRADataset(Dataset):
 def create_data_loaders(cfg):
     """创建训练和验证数据加载器"""
     dataset = LoRADataset(
-        root_dir=cfg.data.root_dir,
+        data_dir=cfg.data.data_dir,
         token_size=cfg.data.token_size
     )
     

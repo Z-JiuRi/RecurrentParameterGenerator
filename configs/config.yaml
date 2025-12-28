@@ -10,7 +10,7 @@ data:
 model:
   # RPG 总体配置
   rpg:
-    hidden_dim: 512       # 原型(Prototype)的维度
+    hidden_dim: 64       # 原型(Prototype)的维度
     cond_dim: 512         # 外部条件(pth文件)的维度
     guidance_p: 0.1       # 原型丢弃概率
     learnable_null: true  # 是否使用可学习的空 Embedding
@@ -25,8 +25,8 @@ model:
   rnn:
     rnn_type: "mamba"      # 可选: mamba, lstm, gru, transformer
     rnn_layers: 2
-    prototype_dim: 512     # 原型维度
-  
+    token_size: 64     # token维度
+    
   # 各RNN类型的详细配置
   gru:
     num_layers: 2
