@@ -2,6 +2,7 @@
 """
 UNet模型
 用于扩散模型的去噪网络
+集成AdaGN和Prototype条件 (Prototype与Noise相加模式)
 """
 
 import math
@@ -13,16 +14,15 @@ import torch.nn as nn
 import torch.nn.functional as F
 from einops import rearrange
 
+from models.modules import AdaGN
 
 def exists(x):
     return x is not None
-
 
 def default(val, d):
     if exists(val):
         return val
     return d() if callable(d) else d
-
 
 class SinusoidalTimeEmbedding(nn.Module):
     """时间步的正弦位置编码"""
@@ -40,14 +40,10 @@ class SinusoidalTimeEmbedding(nn.Module):
         embeddings = torch.cat((embeddings.sin(), embeddings.cos()), dim=-1)
         return embeddings
 
-
 class TimeMLPEmbedding(nn.Module):
     """
     时间嵌入MLP
-    dim: 输入维度
-    time_dim: 输出维度
     """
-    
     def __init__(self, dim: int, time_dim: int):
         super().__init__()
         self.mlp = nn.Sequential(
@@ -60,25 +56,8 @@ class TimeMLPEmbedding(nn.Module):
     def forward(self, time: torch.Tensor) -> torch.Tensor:
         return self.mlp(time)
 
-
-class ConditionEmbedding(nn.Module):
-    """条件嵌入处理"""
-    
-    def __init__(self, cond_dim: int, embed_dim: int):
-        super().__init__()
-        self.mlp = nn.Sequential(
-            nn.Linear(cond_dim, embed_dim),
-            nn.GELU(),
-            nn.Linear(embed_dim, embed_dim)
-        )
-    
-    def forward(self, cond: torch.Tensor) -> torch.Tensor:
-        return self.mlp(cond)
-
-
 class Downsample(nn.Module):
     """下采样模块"""
-    
     def __init__(self, dim_in: int, dim_out: int):
         super().__init__()
         self.conv = nn.Conv1d(dim_in, dim_out, kernel_size=3, stride=2, padding=1)
@@ -86,10 +65,8 @@ class Downsample(nn.Module):
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         return self.conv(x)
 
-
 class Upsample(nn.Module):
     """上采样模块"""
-    
     def __init__(self, dim_in: int, dim_out: int):
         super().__init__()
         self.conv = nn.ConvTranspose1d(dim_in, dim_out, kernel_size=4, stride=2, padding=1)
@@ -97,126 +74,76 @@ class Upsample(nn.Module):
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         return self.conv(x)
 
-
 class Block(nn.Module):
-    """基础卷积块"""
-    
+    """
+    基础卷积块，使用AdaGN进行条件归一化
+    """
     def __init__(
         self, 
         dim_in: int, 
         dim_out: int, 
+        cond_dim: int,
+        groups: int = 8,
         dropout: float = 0.0
     ):
         super().__init__()
         self.proj = nn.Conv1d(dim_in, dim_out, kernel_size=3, padding=1)
-        self.norm = nn.GroupNorm(min(8, dim_out), dim_out)
+        self.norm = AdaGN(num_groups=min(groups, dim_out), num_channels=dim_out, cond_dim=cond_dim)
         self.act = nn.SiLU()
         self.dropout = nn.Dropout(dropout) if dropout > 0 else nn.Identity()
     
     def forward(
         self, 
         x: torch.Tensor, 
-        scale_shift: Optional[Tuple[torch.Tensor, torch.Tensor]] = None
+        cond: torch.Tensor
     ) -> torch.Tensor:
         x = self.proj(x)
-        x = self.norm(x)
-        
-        if exists(scale_shift):
-            scale, shift = scale_shift
-            x = x * (scale + 1) + shift
-        
+        x = self.norm(x, cond)
         x = self.act(x)
         x = self.dropout(x)
         return x
 
-
 class ResnetBlock(nn.Module):
-    """ResNet块，带时间和条件嵌入"""
-    
+    """
+    ResNet块，集成AdaGN和时间嵌入
+    """
     def __init__(
         self,
         dim_in: int,
         dim_out: int,
-        time_emb_dim: Optional[int] = None,
-        cond_emb_dim: Optional[int] = None,
+        time_emb_dim: int,
+        cond_dim: int,
         dropout: float = 0.0,
-        use_scale_shift_norm: bool = True
     ):
         super().__init__()
         
-        self.use_scale_shift_norm = use_scale_shift_norm
+        self.time_mlp = nn.Sequential(
+            nn.SiLU(),
+            nn.Linear(time_emb_dim, dim_out)
+        )
         
-        # 时间嵌入MLP
-        if exists(time_emb_dim):
-            self.time_mlp = nn.Sequential(
-                nn.SiLU(),
-                nn.Linear(time_emb_dim, dim_out * 2 if use_scale_shift_norm else dim_out)
-            )
-        else:
-            self.time_mlp = None
+        self.block1 = Block(dim_in, dim_out, cond_dim=cond_dim, dropout=dropout)
+        self.block2 = Block(dim_out, dim_out, cond_dim=cond_dim, dropout=dropout)
         
-        # 条件嵌入MLP
-        if exists(cond_emb_dim):
-            self.cond_mlp = nn.Sequential(
-                nn.SiLU(),
-                nn.Linear(cond_emb_dim, dim_out * 2 if use_scale_shift_norm else dim_out)
-            )
-        else:
-            self.cond_mlp = None
-        
-        self.block1 = Block(dim_in, dim_out, dropout=dropout)
-        self.block2 = Block(dim_out, dim_out, dropout=dropout)
-        
-        # 残差连接
         self.res_conv = nn.Conv1d(dim_in, dim_out, 1) if dim_in != dim_out else nn.Identity()
     
     def forward(
         self,
         x: torch.Tensor,
-        time_emb: Optional[torch.Tensor] = None,
-        cond_emb: Optional[torch.Tensor] = None
+        time_emb: torch.Tensor,
+        cond: torch.Tensor
     ) -> torch.Tensor:
-        """
-        Args:
-            x: 输入特征，shape: [B, C, L]
-            time_emb: 时间嵌入，shape: [B, time_emb_dim]
-            cond_emb: 条件嵌入，shape: [B, cond_emb_dim]
-        """
-        scale_shift = None
+        t = self.time_mlp(time_emb)
+        t = rearrange(t, 'b c -> b c 1')
         
-        # 处理时间嵌入
-        if exists(self.time_mlp) and exists(time_emb):
-            time_emb = self.time_mlp(time_emb)
-            time_emb = rearrange(time_emb, 'b c -> b c 1')
-            
-            if self.use_scale_shift_norm:
-                time_scale, time_shift = time_emb.chunk(2, dim=1)
-                scale_shift = (time_scale, time_shift)
-        
-        # 处理条件嵌入
-        if exists(self.cond_mlp) and exists(cond_emb):
-            cond_emb = self.cond_mlp(cond_emb)
-            cond_emb = rearrange(cond_emb, 'b c -> b c 1')
-            
-            if self.use_scale_shift_norm:
-                cond_scale, cond_shift = cond_emb.chunk(2, dim=1)
-                if scale_shift is not None:
-                    scale_shift = (
-                        scale_shift[0] + cond_scale,
-                        scale_shift[1] + cond_shift
-                    )
-                else:
-                    scale_shift = (cond_scale, cond_shift)
-        
-        h = self.block1(x, scale_shift=scale_shift)
-        h = self.block2(h)
+        h = self.block1(x, cond)
+        h = h + t
+        h = self.block2(h, cond)
         
         return h + self.res_conv(x)
 
-
 class Attention(nn.Module):
     """自注意力模块"""
-    
     def __init__(self, dim: int, heads: int = 4, dim_head: int = 32):
         super().__init__()
         self.scale = dim_head ** -0.5
@@ -235,8 +162,6 @@ class Attention(nn.Module):
         q, k, v = map(lambda t: rearrange(t, 'b (h c) n -> b h c n', h=self.heads), qkv)
         
         q = q * self.scale
-        
-        # 注意力计算
         sim = torch.einsum('b h c i, b h c j -> b h i j', q, k)
         attn = sim.softmax(dim=-1)
         
@@ -245,10 +170,8 @@ class Attention(nn.Module):
         
         return self.to_out(out)
 
-
 class LinearAttention(nn.Module):
-    """线性注意力模块（更高效）"""
-    
+    """线性注意力模块"""
     def __init__(self, dim: int, heads: int = 4, dim_head: int = 32):
         super().__init__()
         self.scale = dim_head ** -0.5
@@ -268,7 +191,6 @@ class LinearAttention(nn.Module):
         
         q = q.softmax(dim=-2)
         k = k.softmax(dim=-1)
-        
         q = q * self.scale
         
         context = torch.einsum('b h d n, b h e n -> b h d e', k, v)
@@ -277,10 +199,7 @@ class LinearAttention(nn.Module):
         
         return self.to_out(out)
 
-
 class PreNorm(nn.Module):
-    """归一化后执行函数"""
-    
     def __init__(self, dim: int, fn: nn.Module):
         super().__init__()
         self.fn = fn
@@ -290,10 +209,7 @@ class PreNorm(nn.Module):
         x = self.norm(x)
         return self.fn(x)
 
-
 class Residual(nn.Module):
-    """残差连接包装器"""
-    
     def __init__(self, fn: nn.Module):
         super().__init__()
         self.fn = fn
@@ -302,74 +218,69 @@ class Residual(nn.Module):
         return self.fn(x, *args, **kwargs) + x
 
 
+
 class UNet(nn.Module):
-    """
-    条件UNet模型
-    用于扩散模型的去噪
-    """
-    
+    '''
+        Args:
+            base_dim: 基础通道数
+            layer_channels: 每个下采样/上采样层的通道数
+            init_ch: 输入数据的通道数
+            final_ch: 输出数据的通道数
+            cond_dim: 条件向量的维度
+            proto_dim: 原型向量的维度
+            num_res_blocks: 每个下采样/上采样层的残差块数
+            attention_resolutions: 应用注意力机制的分辨率
+            dropout:  dropout 概率
+            use_linear_attention: 是否使用线性注意力机制
+    '''
     def __init__(
         self,
-        dim: int = 64,
+        base_dim: int = 64,
         layer_channels: List[int] = None,
-        init_ch: int = 1,
-        final_ch: int = 1,
-        cond_dim: int = 192,
-        self_condition: bool = False,
+        init_ch: int = 64,
+        final_ch: int = 64,
+        cond_dim: int = 512,
+        proto_dim: int = 64,
         num_res_blocks: int = 2,
         attention_resolutions: List[int] = None,
         dropout: float = 0.0,
-        use_scale_shift_norm: bool = True,
         use_linear_attention: bool = True
     ):
-        """
-        Args:
-            dim: 基础维度（用于时间嵌入）
-            layer_channels: 每层通道数
-            init_ch: 输入通道数
-            final_ch: 输出通道数
-            cond_dim: 条件嵌入维度
-            self_condition: 是否使用自条件
-            num_res_blocks: 每层残差块数量
-            attention_resolutions: 使用注意力的分辨率列表
-            dropout: Dropout率
-            use_scale_shift_norm: 是否使用scale-shift归一化
-            use_linear_attention: 是否使用线性注意力
-        """
         super().__init__()
-        
-        # 默认值
+
         layer_channels = default(layer_channels, [64, 128, 256])
         attention_resolutions = default(attention_resolutions, [16])
         
-        self.dim = dim
+        self.base_dim = base_dim
         self.init_ch = init_ch
-        self.final_ch = final_ch
-        self.self_condition = self_condition
         
-        # 计算实际输入通道
-        input_ch = init_ch * 2 if self_condition else init_ch
+        # --- 修改点 1: 输入通道仅为 init_ch ---
+        input_ch = init_ch
+        
+        # --- 修改点 2: 原型投影层 ---
+        # 如果原型维度和输入维度不一致，添加一个 1x1 卷积进行投影
+        if proto_dim != init_ch:
+            self.proto_proj = nn.Conv1d(proto_dim, init_ch, 1)
+        else:
+            self.proto_proj = nn.Identity()
         
         # 初始卷积
         self.init_conv = nn.Conv1d(input_ch, layer_channels[0], kernel_size=3, padding=1)
         
         # 时间嵌入
-        time_dim = dim * 4
-        self.time_mlp = TimeMLPEmbedding(dim, time_dim)
+        time_dim = base_dim * 4
+        self.time_mlp = TimeMLPEmbedding(base_dim, time_dim)
         
-        # 条件嵌入
-        self.cond_mlp = ConditionEmbedding(cond_dim, time_dim)
-        
-        # 选择注意力类型
+        # 注意力类型
         AttentionClass = LinearAttention if use_linear_attention else Attention
         
         # 构建层
         in_out = list(zip(layer_channels[:-1], layer_channels[1:]))
         num_resolutions = len(in_out)
         
-        # 下采样路径
+        # 下采样
         self.downs = nn.ModuleList([])
-        current_resolution = 64  # 假设输入是64长度
+        current_resolution = 64
         
         for ind, (ch_in, ch_out) in enumerate(in_out):
             is_last = ind >= (num_resolutions - 1)
@@ -381,9 +292,8 @@ class UNet(nn.Module):
                     ResnetBlock(
                         ch_in, ch_in,
                         time_emb_dim=time_dim,
-                        cond_emb_dim=time_dim,
-                        dropout=dropout,
-                        use_scale_shift_norm=use_scale_shift_norm
+                        cond_dim=cond_dim,
+                        dropout=dropout
                     )
                 )
             
@@ -405,22 +315,19 @@ class UNet(nn.Module):
         self.mid_block1 = ResnetBlock(
             mid_dim, mid_dim,
             time_emb_dim=time_dim,
-            cond_emb_dim=time_dim,
-            dropout=dropout,
-            use_scale_shift_norm=use_scale_shift_norm
+            cond_dim=cond_dim,
+            dropout=dropout
         )
         self.mid_attn = Residual(PreNorm(mid_dim, AttentionClass(mid_dim)))
         self.mid_block2 = ResnetBlock(
             mid_dim, mid_dim,
             time_emb_dim=time_dim,
-            cond_emb_dim=time_dim,
-            dropout=dropout,
-            use_scale_shift_norm=use_scale_shift_norm
+            cond_dim=cond_dim,
+            dropout=dropout
         )
         
-        # 上采样路径
+        # 上采样
         self.ups = nn.ModuleList([])
-        
         for ind, (ch_in, ch_out) in enumerate(reversed(in_out)):
             is_last = ind == (len(in_out) - 1)
             use_attention = current_resolution in attention_resolutions
@@ -432,9 +339,8 @@ class UNet(nn.Module):
                     ResnetBlock(
                         res_in_ch, ch_out,
                         time_emb_dim=time_dim,
-                        cond_emb_dim=time_dim,
-                        dropout=dropout,
-                        use_scale_shift_norm=use_scale_shift_norm
+                        cond_dim=cond_dim,
+                        dropout=dropout
                     )
                 )
             
@@ -455,9 +361,8 @@ class UNet(nn.Module):
         self.final_res_block = ResnetBlock(
             layer_channels[0] * 2, layer_channels[0],
             time_emb_dim=time_dim,
-            cond_emb_dim=time_dim,
-            dropout=dropout,
-            use_scale_shift_norm=use_scale_shift_norm
+            cond_dim=cond_dim,
+            dropout=dropout
         )
         self.final_conv = nn.Conv1d(layer_channels[0], final_ch, 1)
     
@@ -465,70 +370,62 @@ class UNet(nn.Module):
         self,
         x: torch.Tensor,
         time: torch.Tensor,
-        cond: torch.Tensor,
-        x_self_cond: Optional[torch.Tensor] = None
+        proto: torch.Tensor,
+        cond: torch.Tensor
     ) -> torch.Tensor:
         """
         Args:
-            x: 噪声输入，shape: [B, C, L]
-            time: 时间步，shape: [B]
-            cond: 条件嵌入，shape: [B, cond_dim]
-            x_self_cond: 自条件输入，shape: [B, C, L]
-        
-        Returns:
-            预测输出，shape: [B, C, L]
+            x: 噪声输入 [B, C, L]
+            time: 时间步 [B]
+            proto: 原型 [B, proto_C, L]
+            cond: 全局条件 [B, cond_dim]
         """
-        # 自条件
-        if self.self_condition:
-            x_self_cond = default(x_self_cond, lambda: torch.zeros_like(x))
-            x = torch.cat([x_self_cond, x], dim=1)
+        # --- 修改点 3: 投影并相加 ---
+        # 确保 prototype 通道数与 x 一致
+        proto = self.proto_proj(proto)
+        # 将原型加到输入上，而不是拼接
+        x = x + proto
         
         # 初始卷积
         x = self.init_conv(x)
-        r = x.clone()  # 保存初始特征
+        r = x.clone()
         
-        # 时间嵌入
+        # 计算时间嵌入
         t = self.time_mlp(time)
-        
-        # 条件嵌入
-        c = self.cond_mlp(cond)
         
         # 下采样
         h = []
         for blocks in self.downs:
             for block in blocks[:-2]:
                 if isinstance(block, ResnetBlock):
-                    x = block(x, t, c)
+                    x = block(x, t, cond)
                 else:
                     x = block(x)
             x = blocks[-2](x)
             h.append(x)
             x = blocks[-1](x)
         
-        # 中间块
-        x = self.mid_block1(x, t, c)
+        # 中间层
+        x = self.mid_block1(x, t, cond)
         x = self.mid_attn(x)
-        x = self.mid_block2(x, t, c)
+        x = self.mid_block2(x, t, cond)
         
         # 上采样
         for blocks in self.ups:
             for i, block in enumerate(blocks[:-2]):
                 if i == 0:
                     x = torch.cat([x, h.pop()], dim=1)
+                
                 if isinstance(block, ResnetBlock):
-                    x = block(x, t, c)
+                    x = block(x, t, cond)
                 else:
                     x = block(x)
-            
-            # Attention
             x = blocks[-2](x)
-            
-            # Upsample
             x = blocks[-1](x)
         
-        # 最终输出
+        # 最终层
         x = torch.cat([x, r], dim=1)
-        x = self.final_res_block(x, t, c)
+        x = self.final_res_block(x, t, cond)
         x = self.final_conv(x)
         
         return x

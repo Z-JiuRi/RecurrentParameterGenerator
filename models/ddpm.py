@@ -241,7 +241,7 @@ class GaussianDiffusion(nn.Module):
         
         return posterior_mean, posterior_variance, posterior_log_variance
     
-    def model_predictions(
+    def denoiser_model_predictions(
         self, 
         x_t: torch.Tensor, 
         t: torch.Tensor, 
@@ -529,13 +529,13 @@ class GaussianDiffusion(nn.Module):
         return {
             'loss': loss,
             'cos': F.cosine_similarity(
-                model_output.view(model_output.shape[0], -1),
-                target.view(target.shape[0], -1),
+                model_output.reshape(model_output.shape[0], -1),
+                target.reshape(target.shape[0], -1),
                 dim=1
             ).mean().detach(),
             'euclidean': F.pairwise_distance(
-                model_output.view(model_output.shape[0], -1),
-                target.view(target.shape[0], -1),
+                model_output.reshape(model_output.shape[0], -1),
+                target.reshape(target.shape[0], -1),
                 p=2  # p=2 表示 L2 范数，即欧氏距离
             ).mean().detach(),
             'pre': model_output,

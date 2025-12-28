@@ -148,7 +148,7 @@ class Trainer:
             condition = batch['condition'].to(self.device)
             seed_ids = batch['seed_id'].to(self.device)
             layer_indices = batch['layer_indices'].to(self.device)
-            token_in_layer_indices = batch['token_in_layer_indices'].to(self.device)
+            token_indices = batch['token_indices'].to(self.device)
             
             # 前向传播
             if self.scaler is not None:
@@ -159,7 +159,7 @@ class Trainer:
                         condition=condition,
                         seed_ids=seed_ids,
                         layer_indices=layer_indices,
-                        token_in_layer_indices=token_in_layer_indices
+                        token_indices=token_indices
                     )
                     loss = loss_dict['loss']
                 
@@ -184,7 +184,7 @@ class Trainer:
                     condition=condition,
                     seed_ids=seed_ids,
                     layer_indices=layer_indices,
-                    token_in_layer_indices=token_in_layer_indices
+                    token_indices=token_indices
                 )
                 loss = loss_dict['loss']
                 
@@ -245,7 +245,7 @@ class Trainer:
                 condition = batch['condition'].to(self.device)
                 seed_ids = batch['seed_id'].to(self.device)
                 layer_indices = batch['layer_indices'].to(self.device)
-                token_in_layer_indices = batch['token_in_layer_indices'].to(self.device)
+                token_indices = batch['token_indices'].to(self.device)
                 
                 # 前向传播
                 loss_dict = self.model(
@@ -253,7 +253,7 @@ class Trainer:
                     condition=condition,
                     seed_ids=seed_ids,
                     layer_indices=layer_indices,
-                    token_in_layer_indices=token_in_layer_indices
+                    token_indices=token_indices
                 )
                 
                 total_loss += loss_dict['loss'].item()

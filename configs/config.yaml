@@ -1,6 +1,6 @@
 # config.yaml
 data:
-  root_dir: /home/hujiacong/zxd/datasets/ori_diffusion
+  data_dir: /home/hujiacong/zxd/datasets/lora
   token_size: 64
   loader:
     device: cuda:1
@@ -14,18 +14,21 @@ model:
     cond_dim: 512         # 外部条件(pth文件)的维度
     guidance_p: 0.1       # 原型丢弃概率
     learnable_null: true  # 是否使用可学习的空 Embedding
+    num_seeds: 1
     
   # 位置编码配置
   position:
-    token_pos_type: "sinusoidal"  # "sinusoidal" 或 "learned"
-    layer_token_fusion: "add"     # "add" 或 "concat"
+    num_layers: 4
+    token_pe_type: "sinusoidal"  # "sinusoidal" 或 "learned"
+    pe_fusion_type: "add"     # "add" 或 "concat"
     max_token_pos: 64             # 每层最大token数，根据数据计算
   
   # RNN 配置
   rnn:
-    rnn_type: "mamba"      # 可选: mamba, lstm, gru, transformer
+    type: "mamba"      # 可选: mamba, lstm, gru, transformer
     rnn_layers: 2
     token_size: 64     # token维度
+    prototype_dim: 64  # 原型(Prototype)的维度
     
   # 各RNN类型的详细配置
   gru:
@@ -54,18 +57,20 @@ model:
   # 扩散模型配置
   diffusion:
     model_type: "unet"       # "unet" 或 "transformer"
-    num_timesteps: 1000
-    beta_schedule: "cosine"  # linear, cosine
+    timesteps: 1000
+    beta_scheduler: "cosine"  # linear, cosine
+    beta_start: 1e-4
+    beta_end: 0.02
     prediction_type: "eps"   # eps, v, x0
     loss_type: "mse"
     channels: [256, 512, 512]
     
     # UNet 配置
     unet:
-      dim: 64
+      base_dim: 64
       layer_channels: [128, 256, 512]
-      init_ch: 1
-      final_ch: 1
+      init_ch: 64
+      final_ch: 64
       num_res_blocks: 2
       attention_resolutions: [16]
       dropout: 0.1
