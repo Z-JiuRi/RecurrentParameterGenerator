@@ -19,13 +19,13 @@ model:
   # 位置编码配置
   position:
     num_layers: 4
-    token_pe_type: "sinusoidal"  # "sinusoidal" 或 "learned"
-    pe_fusion_type: "add"     # "add" 或 "concat"
+    token_pe_type: sinusoidal  # sinusoidal 或 learned
+    pe_fusion_type: add     # add 或 concat
     max_token_pos: 64             # 每层最大token数，根据数据计算
   
   # RNN 配置
   rnn:
-    type: "mamba"      # 可选: mamba, lstm, gru, transformer
+    type: mamba      # 可选: mamba, lstm, gru, transformer
     rnn_layers: 2
     token_size: 64     # token维度
     prototype_dim: 64  # 原型(Prototype)的维度
@@ -46,7 +46,7 @@ model:
     nhead: 8
     dim_feedforward: 2048
     dropout: 0.1
-    activation: "gelu"
+    activation: gelu
     
   mamba:
     d_state: 16
@@ -56,13 +56,13 @@ model:
   
   # 扩散模型配置
   diffusion:
-    model_type: "unet"       # "unet" 或 "transformer"
+    model_type: unet       # unet 或 transformer
     timesteps: 1000
-    beta_scheduler: "cosine"  # linear, cosine
+    beta_scheduler: cosine  # linear, cosine
     beta_start: 1e-4
     beta_end: 0.02
-    prediction_type: "x"   # eps, v, x
-    loss_type: "mse"
+    prediction_type: x   # eps, v, x
+    loss_type: mse
     channels: [64, 128, 128]
     
     # UNet 配置

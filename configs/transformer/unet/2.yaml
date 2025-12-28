@@ -1,0 +1,95 @@
+data:
+  data_dir: /home/hujiacong/zxd/datasets/lora
+  token_size: 64
+  loader:
+    device: cuda:6
+    batch_size: 16
+    num_workers: 4
+model:
+  rpg:
+    hidden_dim: 64
+    cond_dim: 512
+    guidance_p: 0.1
+    learnable_null: true
+    num_seeds: 1
+  position:
+    num_layers: 4
+    token_pe_type: sinusoidal
+    pe_fusion_type: add
+    max_token_pos: 64
+  rnn:
+    type: transformer
+    rnn_layers: 2
+    token_size: 64
+    prototype_dim: 64
+  gru:
+    num_layers: 2
+    dropout: 0.0
+    bidirectional: true
+  lstm:
+    num_layers: 2
+    dropout: 0.0
+    bidirectional: false
+  transformer:
+    num_layers: 4
+    nhead: 8
+    dim_feedforward: 64
+    dropout: 0.1
+    activation: gelu
+  mamba:
+    d_state: 16
+    d_conv: 4
+    expand: 2
+    dropout: 0.0
+  diffusion:
+    model_type: unet
+    timesteps: 1000
+    beta_scheduler: cosine
+    beta_start: 0.0001
+    beta_end: 0.02
+    prediction_type: eps
+    loss_type: mse
+    channels:
+    - 64
+    - 128
+    - 256
+    unet:
+      base_dim: 64
+      layer_channels:
+      - 64
+      - 128
+      - 256
+      init_ch: 64
+      final_ch: 64
+      num_res_blocks: 2
+      attention_resolutions:
+      - 16
+      dropout: 0.1
+      use_scale_shift_norm: true
+      use_linear_attention: true
+    transformer:
+      dim: 64
+      depth: 4
+      heads: 8
+      dim_head: 64
+      mlp_dim: 256
+      dropout: 0.1
+      cond_drop_prob: 0.1
+train:
+  seed: 5
+  num_epochs: 10000
+  lr: 0.0005
+  min_lr: 1.0e-08
+  lr_scheduler: cosine_warmup
+  weight_decay: 1.0e-05
+  exp_dir: exps/transformer/unet/2
+  use_ema: true
+  ema_decay: 0.9999
+  save_interval: 100
+  grad_clip: 1.0
+  use_amp: true
+  plot_interval: 200
+  prototype_drop_prob: 0.1
+inference:
+  checkpoint_path: exps/transformer/unet/1/checkpoints/best.pt
+  output_dir: exps/transformer/unet/1/inference

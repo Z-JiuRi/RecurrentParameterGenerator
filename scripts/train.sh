@@ -1,10 +1,11 @@
 # !/usr/bin/env bash
 
+configid=6
 
-LOG_DIR=exps/mamba/unet/6
+LOG_DIR=exps/transformer/unet/$configid
 mkdir -p "$LOG_DIR"
 
-cfg_path=configs/mamba/unet/6.yaml
+cfg_path=configs/transformer/unet/$configid.yaml
 
 TS=$(date +%Y%m%d_%H%M%S)
 NOHUP_LOG="$LOG_DIR/$TS.log"
