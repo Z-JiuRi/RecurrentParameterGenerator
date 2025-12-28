@@ -90,10 +90,6 @@ class LoRADataset(Dataset):
                     
                     sample_id += 1
         
-        print(f"加载了 {len(self.samples)} 个样本")
-        print(f"Seed数量: {len(self.seed2id)}")
-        print(f"DataID数量: {len(self.dataid2id)}")
-        
         # 计算每个矩阵的token数量
         self.num_tokens_per_layer = {
             'a1': 2,    # (2*64)/64 = 2 tokens
@@ -228,7 +224,7 @@ def create_data_loaders(cfg):
         pin_memory=True
     )
     
-    return train_loader, val_loader, dataset
+    return train_loader, val_loader
 
 # # 测试代码
 # if __name__ == "__main__":
@@ -238,7 +234,7 @@ def create_data_loaders(cfg):
 #     cfg = OmegaConf.load("../configs/config.yaml")
     
 #     # 创建数据加载器
-#     train_loader, val_loader, dataset = create_data_loaders(cfg)
+#     train_loader, val_loader = create_data_loaders(cfg)
     
 #     # 打印数据集信息
 #     print(f"训练集样本数: {len(train_loader.dataset)}")

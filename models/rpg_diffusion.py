@@ -3,9 +3,6 @@ import torch.nn as nn
 import torch.nn.functional as F
 from typing import Optional, Dict, Tuple, Any
 
-import sys
-sys.path.append('../')
-
 from models.rpg import RecurrentPrototypeGenerator
 from models.ddpm import GaussianDiffusion
 from models.unet import UNet
@@ -28,6 +25,8 @@ class RPGDiffusion(nn.Module):
             layer_idx (torch.Tensor): 层索引，形状 [B, L]
             token_idx (torch.Tensor): Token索引，形状 [B, L]
             perm_state (torch.Tensor): 置换状态，形状 [B]
+        
+        Returns:
     """
     
     def __init__(self, cfg):

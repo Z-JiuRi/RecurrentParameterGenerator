@@ -10,6 +10,8 @@ import matplotlib.font_manager as fm
 import matplotlib
 matplotlib.use('Agg')
 
+import logging
+logger = logging.getLogger(__name__)
 
 def setup_global_fonts():
     """设置全局中文字体和英文字体"""
@@ -20,20 +22,20 @@ def setup_global_fonts():
     
     def setup_chinese_font(font_path):
         """专门设置中文字体"""
-        print("🔤 正在设置中文字体...")
+        logger.info("🔤 正在设置中文字体...")
         
         # 检查中文字体文件是否存在
         if not os.path.exists(font_path):
-            print(f"❌ 中文字体文件不存在: {font_path}")
+            logger.info(f"❌ 中文字体文件不存在: {font_path}")
             # 尝试使用系统默认中文字体
             chinese_system_fonts = ['SimHei', 'Microsoft YaHei', 'WenQuanYi Micro Hei', 
                                 'Noto Sans CJK SC', 'Source Han Sans SC', 'PingFang SC']
             for font_name in chinese_system_fonts:
                 if font_name in [f.name for f in fm.fontManager.ttflist]:
                     plt.rcParams['font.sans-serif'] = [font_name] + plt.rcParams['font.sans-serif']
-                    print(f"✅ 使用中文字体: {font_name}")
+                    logger.info(f"✅ 使用中文字体: {font_name}")
                     return True
-            print("⚠️  未找到合适的中文字体，可能显示乱码")
+            logger.info("⚠️  未找到合适的中文字体，可能显示乱码")
             return False
         else:
             try:
@@ -50,33 +52,33 @@ def setup_global_fonts():
                 # 验证字体是否加载成功
                 available_fonts = [f.name for f in fm.fontManager.ttflist]
                 if chinese_font_name in available_fonts:
-                    # print(f"✅ 中文字体加载成功: {chinese_font_name}")
-                    print(f"✅ 中文字体加载成功: 标准宋体")
+                    # logger.info(f"✅ 中文字体加载成功: {chinese_font_name}")
+                    logger.info(f"✅ 中文字体加载成功: 标准宋体")
                     return True
                 else:
-                    print(f"⚠️  中文字体 '{chinese_font_name}' 加载可能失败")
+                    logger.info(f"⚠️  中文字体 '{chinese_font_name}' 加载可能失败")
                     return False
                     
             except Exception as e:
-                print(f"❌ 中文字体设置出错: {e}")
+                logger.info(f"❌ 中文字体设置出错: {e}")
                 return False
 
     def setup_english_font(font_path):
         """专门设置英文字体"""
-        print("🔤 正在设置英文字体...")
+        logger.info("🔤 正在设置英文字体...")
         
         # 检查英文字体文件是否存在
         if not os.path.exists(font_path):
-            print(f"❌ 英文字体文件不存在: {font_path}")
+            logger.info(f"❌ 英文字体文件不存在: {font_path}")
             # 使用常见的优质英文字体
             english_system_fonts = ['DejaVu Sans', 'Liberation Sans', 'Arial', 
                                     'Helvetica', 'Calibri', 'Segoe UI']
             for font_name in english_system_fonts:
                 if font_name in [f.name for f in fm.fontManager.ttflist]:
                     plt.rcParams['font.family'] = [font_name] + plt.rcParams['font.family']
-                    print(f"✅ 使用英文字体: {font_name}")
+                    logger.info(f"✅ 使用英文字体: {font_name}")
                     return True
-            print("⚠️  未找到合适的英文字体，将使用默认字体")
+            logger.info("⚠️  未找到合适的英文字体，将使用默认字体")
             return False
         else:
             try:
@@ -96,14 +98,14 @@ def setup_global_fonts():
                 # 验证字体是否加载成功
                 available_fonts = [f.name for f in fm.fontManager.ttflist]
                 if english_font_name in available_fonts:
-                    print(f"✅ 英文字体加载成功: {english_font_name}")
+                    logger.info(f"✅ 英文字体加载成功: {english_font_name}")
                     return True
                 else:
-                    print(f"⚠️  英文字体 '{english_font_name}' 加载可能失败")
+                    logger.info(f"⚠️  英文字体 '{english_font_name}' 加载可能失败")
                     return False
                     
             except Exception as e:
-                print(f"❌ 英文字体设置出错: {e}")
+                logger.info(f"❌ 英文字体设置出错: {e}")
                 return False
 
     # 设置中文字体

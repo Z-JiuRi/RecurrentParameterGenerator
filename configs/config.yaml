@@ -3,7 +3,7 @@ data:
   data_dir: /home/hujiacong/zxd/datasets/lora
   token_size: 64
   loader:
-    device: cuda:1
+    device: cuda:2
     batch_size: 16
     num_workers: 4
 
@@ -61,14 +61,14 @@ model:
     beta_scheduler: "cosine"  # linear, cosine
     beta_start: 1e-4
     beta_end: 0.02
-    prediction_type: "eps"   # eps, v, x0
+    prediction_type: "x0"   # eps, v, x0
     loss_type: "mse"
-    channels: [256, 512, 512]
+    channels: [64, 128, 256]
     
     # UNet 配置
     unet:
       base_dim: 64
-      layer_channels: [128, 256, 512]
+      layer_channels: [64, 128, 256]
       init_ch: 64
       final_ch: 64
       num_res_blocks: 2
@@ -79,27 +79,31 @@ model:
       
     # Transformer 配置
     transformer:
-      dim: 512
-      depth: 6
+      dim: 64
+      depth: 4
       heads: 8
       dim_head: 64
-      mlp_dim: 2048
+      mlp_dim: 256
       dropout: 0.1
       cond_drop_prob: 0.1
 
 train:
-  seed: 42
-  num_epochs: 5000
-  lr: 3e-4
+  seed: 5
+  num_epochs: 10000
+  lr: 5e-4
   min_lr: 1e-8
   lr_scheduler: cosine_warmup
   weight_decay: 1e-5
-  exp_dir: exps/mamba1
+  exp_dir: exps/mamba/unet/4
   use_ema: true
   ema_decay: 0.9999
   save_interval: 100
   grad_clip: 1.0
   use_amp: true  # 自动混合精度
-  
+  plot_interval: 200  # 每200个epoch绘制一次损失图
   # 原型丢弃配置
   prototype_drop_prob: 0.1  # 训练时随机丢弃原型的概率
+
+inference:
+  checkpoint_path: exps/mamba/unet/1/checkpoints/best.pt
+  output_dir: exps/mamba/unet/1/inference

@@ -1,0 +1,109 @@
+# config.yaml
+data:
+  data_dir: /home/hujiacong/zxd/datasets/lora
+  token_size: 64
+  loader:
+    device: cuda:2
+    batch_size: 16
+    num_workers: 4
+
+model:
+  # RPG 总体配置
+  rpg:
+    hidden_dim: 64       # 原型(Prototype)的维度
+    cond_dim: 512         # 外部条件(pth文件)的维度
+    guidance_p: 0.1       # 原型丢弃概率
+    learnable_null: true  # 是否使用可学习的空 Embedding
+    num_seeds: 1
+    
+  # 位置编码配置
+  position:
+    num_layers: 4
+    token_pe_type: "sinusoidal"  # "sinusoidal" 或 "learned"
+    pe_fusion_type: "add"     # "add" 或 "concat"
+    max_token_pos: 64             # 每层最大token数，根据数据计算
+  
+  # RNN 配置
+  rnn:
+    type: "mamba"      # 可选: mamba, lstm, gru, transformer
+    rnn_layers: 2
+    token_size: 64     # token维度
+    prototype_dim: 64  # 原型(Prototype)的维度
+    
+  # 各RNN类型的详细配置
+  gru:
+    num_layers: 2
+    dropout: 0.0
+    bidirectional: True
+    
+  lstm:
+    num_layers: 2
+    dropout: 0.0
+    bidirectional: False
+    
+  transformer:
+    num_layers: 4
+    nhead: 8
+    dim_feedforward: 2048
+    dropout: 0.1
+    activation: "gelu"
+    
+  mamba:
+    d_state: 16
+    d_conv: 4
+    expand: 2
+    dropout: 0.0
+  
+  # 扩散模型配置
+  diffusion:
+    model_type: "unet"       # "unet" 或 "transformer"
+    timesteps: 1000
+    beta_scheduler: "cosine"  # linear, cosine
+    beta_start: 1e-4
+    beta_end: 0.02
+    prediction_type: "x"   # eps, v, x
+    loss_type: "mse"
+    channels: [64, 128, 256]
+    
+    # UNet 配置
+    unet:
+      base_dim: 64
+      layer_channels: [64, 128, 256]
+      init_ch: 64
+      final_ch: 64
+      num_res_blocks: 2
+      attention_resolutions: [16]
+      dropout: 0.1
+      use_scale_shift_norm: true
+      use_linear_attention: true
+      
+    # Transformer 配置
+    transformer:
+      dim: 64
+      depth: 4
+      heads: 8
+      dim_head: 64
+      mlp_dim: 256
+      dropout: 0.1
+      cond_drop_prob: 0.1
+
+train:
+  seed: 5
+  num_epochs: 10000
+  lr: 5e-4
+  min_lr: 1e-8
+  lr_scheduler: cosine_warmup
+  weight_decay: 1e-5
+  exp_dir: exps/mamba/unet/4
+  use_ema: true
+  ema_decay: 0.9999
+  save_interval: 100
+  grad_clip: 1.0
+  use_amp: true  # 自动混合精度
+  plot_interval: 200  # 每200个epoch绘制一次损失图
+  # 原型丢弃配置
+  prototype_drop_prob: 0.1  # 训练时随机丢弃原型的概率
+
+inference:
+  checkpoint_path: exps/mamba/unet/1/checkpoints/best.pt
+  output_dir: exps/mamba/unet/1/inference

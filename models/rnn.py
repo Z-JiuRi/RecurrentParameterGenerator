@@ -4,7 +4,7 @@ import torch.nn.functional as F
 from mamba_ssm import Mamba as MambaSSM
 
 # 导出所有模型类
-__all__ = ["get_rnn"]
+__all__ = ["get_rnn_model"]
 
 
 class GRU(nn.Module):

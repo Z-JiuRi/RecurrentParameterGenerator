@@ -3,7 +3,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 from typing import Optional, Tuple
-from rnn import get_rnn_model
+from models.rnn import get_rnn_model
 
 
 class RecurrentPrototypeGenerator(nn.Module):
