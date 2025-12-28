@@ -1,0 +1,100 @@
+# config.yaml
+data:
+  root_dir: /home/hujiacong/zxd/datasets/ori_diffusion
+  token_size: 64
+  loader:
+    device: cuda:1
+    batch_size: 16
+    num_workers: 4
+
+model:
+  # RPG 总体配置
+  rpg:
+    hidden_dim: 512       # 原型(Prototype)的维度
+    cond_dim: 512         # 外部条件(pth文件)的维度
+    guidance_p: 0.1       # 原型丢弃概率
+    learnable_null: true  # 是否使用可学习的空 Embedding
+    
+  # 位置编码配置
+  position:
+    token_pos_type: "sinusoidal"  # "sinusoidal" 或 "learned"
+    layer_token_fusion: "add"     # "add" 或 "concat"
+    max_token_pos: 64             # 每层最大token数，根据数据计算
+  
+  # RNN 配置
+  rnn:
+    rnn_type: "mamba"      # 可选: mamba, lstm, gru, transformer
+    rnn_layers: 2
+    prototype_dim: 512     # 原型维度
+  
+  # 各RNN类型的详细配置
+  gru:
+    num_layers: 2
+    dropout: 0.0
+    bidirectional: True
+    
+  lstm:
+    num_layers: 2
+    dropout: 0.0
+    bidirectional: False
+    
+  transformer:
+    num_layers: 4
+    nhead: 8
+    dim_feedforward: 2048
+    dropout: 0.1
+    activation: "gelu"
+    
+  mamba:
+    d_state: 16
+    d_conv: 4
+    expand: 2
+    dropout: 0.0
+  
+  # 扩散模型配置
+  diffusion:
+    model_type: "unet"       # "unet" 或 "transformer"
+    num_timesteps: 1000
+    beta_schedule: "cosine"  # linear, cosine
+    prediction_type: "eps"   # eps, v, x0
+    loss_type: "mse"
+    channels: [256, 512, 512]
+    
+    # UNet 配置
+    unet:
+      dim: 64
+      layer_channels: [128, 256, 512]
+      init_ch: 1
+      final_ch: 1
+      num_res_blocks: 2
+      attention_resolutions: [16]
+      dropout: 0.1
+      use_scale_shift_norm: true
+      use_linear_attention: true
+      
+    # Transformer 配置
+    transformer:
+      dim: 512
+      depth: 6
+      heads: 8
+      dim_head: 64
+      mlp_dim: 2048
+      dropout: 0.1
+      cond_drop_prob: 0.1
+
+train:
+  seed: 42
+  num_epochs: 5000
+  lr: 3e-4
+  min_lr: 1e-8
+  lr_scheduler: cosine_warmup
+  weight_decay: 1e-5
+  exp_dir: exps/mamba1
+  use_ema: true
+  ema_decay: 0.9999
+  save_interval: 100
+  grad_clip: 1.0
+  use_amp: true  # 自动混合精度
+  
+  # 原型丢弃配置
+  prototype_drop_prob: 0.1  # 训练时随机丢弃原型的概率
