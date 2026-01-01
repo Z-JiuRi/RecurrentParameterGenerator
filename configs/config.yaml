@@ -21,7 +21,7 @@ model:
     num_layers: 4
     token_pe_type: "sinusoidal"  # "sinusoidal" 或 "learned"
     pe_fusion_type: "add"     # "add" 或 "concat"
-    max_token_pos: 64             # 每层最大token数，根据数据计算
+    max_token_seq_len: 64             # 每层最大token数，根据数据计算
   
   # RNN 配置
   rnn:
@@ -83,16 +83,22 @@ model:
       depth: 4
       heads: 8
       dim_head: 64
-      mlp_dim: 256
+      mlp_ratio: 4
       dropout: 0.1
       cond_drop_prob: 0.1
 
 train:
   seed: 5
   num_epochs: 10000
+
+  # 学习率调度器配置
+  lr_scheduler: cosine_warmup
   lr: 5e-4
   min_lr: 1e-8
-  lr_scheduler: cosine_warmup
+  warmup_epochs: 1000
+  warmup_start_lr: 1e-8
+  eta_min: 1e-8
+
   weight_decay: 1e-5
   exp_dir: exps/mamba/unet/4
   use_ema: true

@@ -32,13 +32,13 @@ class GaussianDiffusion(nn.Module):
         前向传播（训练时调用）
         
         Args:
-            x_0: 原始数据，shape: [batch_size, channels, seq_length]
-            proto: 原型，shape: [batch_size, channels, seq_length]
-            cond: 条件，shape: [batch_size, cond_dim]
-            noise: 噪声，shape: [batch_size, channels, seq_length]
+            x_0: 原始数据，  shape: (batch_size, channels, seq_len)
+            proto: 原型，   shape: (batch_size, channels, seq_len)
+            cond: 条件，    shape: (batch_size, cond_dim)
+            noise: 噪声，   shape: (batch_size, channels, seq_len)
         
         Returns:
-            loss_dict: 损失字典，包含'loss', 'mse', 'cos', 'euclidean'
+            loss_dict: 损失字典，包含 'loss', 'cos', 'euclidean'
     """
     
     def __init__(
@@ -52,7 +52,7 @@ class GaussianDiffusion(nn.Module):
     ):
         """
         Args:
-            denoiser_model: 去噪网络 (UNet)
+            denoiser_model: 去噪网络
             timesteps: 扩散步数
             beta_scheduler: beta调度类型
             beta_start: 线性调度起始值
@@ -465,14 +465,14 @@ class GaussianDiffusion(nn.Module):
             batch_size: 批大小 (int)
             proto: 原型 (batch_size, channels, length)
             cond: 条件，shape: [batch_size, cond_dim]
-            seq_length: 序列长度 (int)
+            seq_len: 序列长度 (int)
             channels: 通道数 (int)
             use_ddim: 是否使用DDIM采样 (bool)
             ddim_steps: DDIM步数 (int)
             eta: DDIM随机性参数 (float)
         
         Returns:
-            x: 采样结果，shape: [batch_size, channels, seq_length]
+            x: 采样结果，shape: [batch_size, channels, seq_len]
         """
         shape = proto.shape
         
@@ -481,7 +481,7 @@ class GaussianDiffusion(nn.Module):
         else:
             return self.p_sample_loop(shape, proto, cond)
     
-    def compute_loss(
+    def loss_fn(
         self,
         x_0: torch.Tensor,
         t: torch.Tensor,
@@ -493,14 +493,14 @@ class GaussianDiffusion(nn.Module):
         计算训练损失
         
         Args:
-            x_0: 原始数据，shape: [batch_size, channels, seq_length]
+            x_0: 原始数据，shape: [batch_size, channels, seq_len]
             t: 时间步，shape: [batch_size]
             proto: 原型 (batch_size, channels, length)
             cond: 条件，shape: [batch_size, cond_dim]
-            noise: 噪声，shape: [batch_size, channels, seq_length]
+            noise: 噪声，shape: [batch_size, channels, seq_len]
         
         Returns:
-            loss_dict: 损失字典，包含'loss', 'mse', 'cos', 'euclidean'
+            loss_dict: 损失字典，包含'loss', 'cos', 'euclidean'
         """
         if noise is None:
             noise = torch.randn_like(x_0)
@@ -553,13 +553,13 @@ class GaussianDiffusion(nn.Module):
         前向传播（训练时调用）
         
         Args:
-            x_0: 原始数据，shape: [batch_size, channels, seq_length]
+            x_0: 原始数据，shape: [batch_size, channels, seq_len]
             proto: 原型 (batch_size, channels, length)
             cond: 条件，shape: [batch_size, cond_dim]
-            noise: 噪声，shape: [batch_size, channels, seq_length]
+            noise: 噪声，shape: [batch_size, channels, seq_len]
         
         Returns:
-            loss_dict: 损失字典，包含'loss', 'mse', 'cos', 'euclidean'
+            loss_dict: 损失字典，包含'loss', 'cos', 'euclidean'
         """
         b = x_0.shape[0]
         device = x_0.device
@@ -567,4 +567,4 @@ class GaussianDiffusion(nn.Module):
         # 随机采样时间步
         t = torch.randint(0, self.timesteps, (b,), device=device, dtype=torch.long)
         
-        return self.compute_loss(x_0, t, proto, cond, noise)
+        return self.loss_fn(x_0, t, proto, cond, noise)

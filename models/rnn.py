@@ -160,33 +160,33 @@ def get_rnn_model(cfg):
     if rnn_type == 'gru':
         return GRU(
             d_model=cfg.model.rpg.hidden_dim,
-            num_layers=cfg.model.gru.num_layers,
-            dropout=cfg.model.gru.dropout,
-            bidirectional=cfg.model.gru.bidirectional
+            num_layers=cfg.model.rnn.gru.num_layers,
+            dropout=cfg.model.rnn.gru.dropout,
+            bidirectional=cfg.model.rnn.gru.bidirectional
         )
     elif rnn_type == 'lstm':
         return LSTM(
             d_model=cfg.model.rpg.hidden_dim,
-            num_layers=cfg.model.lstm.num_layers,
-            dropout=cfg.model.lstm.dropout,
-            bidirectional=cfg.model.lstm.bidirectional
+            num_layers=cfg.model.rnn.lstm.num_layers,
+            dropout=cfg.model.rnn.lstm.dropout,
+            bidirectional=cfg.model.rnn.lstm.bidirectional
         )
     elif rnn_type == 'transformer':
         return Transformer(
             d_model=cfg.model.rpg.hidden_dim,
-            num_layers=cfg.model.transformer.num_layers,
-            nhead=cfg.model.transformer.nhead,
-            dim_feedforward=cfg.model.transformer.dim_feedforward,
-            dropout=cfg.model.transformer.dropout,
-            activation=cfg.model.transformer.activation
+            num_layers=cfg.model.rnn.transformer.num_layers,
+            nhead=cfg.model.rnn.transformer.nhead,
+            dim_feedforward=cfg.model.rnn.transformer.dim_feedforward,
+            dropout=cfg.model.rnn.transformer.dropout,
+            activation=cfg.model.rnn.transformer.activation
         )
     elif rnn_type == 'mamba':
         return Mamba(
             d_model=cfg.model.rpg.hidden_dim,
-            d_state=cfg.model.mamba.d_state,
-            d_conv=cfg.model.mamba.d_conv,
-            expand=cfg.model.mamba.expand,
-            dropout=cfg.model.mamba.dropout
+            d_state=cfg.model.rnn.mamba.d_state,
+            d_conv=cfg.model.rnn.mamba.d_conv,
+            expand=cfg.model.rnn.mamba.expand,
+            dropout=cfg.model.rnn.mamba.dropout
         )
     else:
         raise ValueError(f"Unknown RNN type: {rnn_type}")

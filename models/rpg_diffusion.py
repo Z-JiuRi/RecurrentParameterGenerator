@@ -6,7 +6,10 @@ from typing import Optional, Dict, Tuple, Any
 from models.rpg import RecurrentPrototypeGenerator
 from models.ddpm import GaussianDiffusion
 from models.unet import UNet
+from models.dit import DiT
 from models.position_embedding import LayerTokenPositionEmbedding
+from models.denoiser import get_denoiser
+
 
 class RPGDiffusion(nn.Module):
     """
@@ -15,7 +18,7 @@ class RPGDiffusion(nn.Module):
     包含模块:
     1. PositionEmbedding: 生成层/Token位置编码
     2. RPG (Recurrent Prototype Generator): 生成每个Token对应的Prototype
-    3. UNet: 扩散模型的去噪网络，接收 (x_t, t, proto, cond)
+    3. denoiser_model: 扩散模型的去噪网络，接收 (x_t, t, proto, cond)
     4. DDPM: 控制扩散过程
     
     forward:
@@ -39,31 +42,19 @@ class RPGDiffusion(nn.Module):
             num_layers=cfg.model.position.num_layers,
             token_pe_type=cfg.model.position.token_pe_type,
             pe_fusion_type=cfg.model.position.pe_fusion_type,
-            max_token_pos=cfg.model.position.max_token_pos
+            max_token_seq_len=cfg.model.position.max_token_seq_len
         )
         
         # 2. RPG 模块
-        # 注意: num_seeds 通常对应置换状态的数量，这里假设cfg中有定义
-        num_seeds = cfg.model.rpg.num_seeds
-        self.rpg = RecurrentPrototypeGenerator(cfg, num_seeds=num_seeds)
+        # 注意: num_seeds 通常对应置换状态的数量
+        self.rpg = RecurrentPrototypeGenerator(cfg)
         
-        # 3. UNet 模块
-        self.unet = UNet(
-            base_dim=cfg.model.diffusion.unet.base_dim,
-            layer_channels=cfg.model.diffusion.unet.layer_channels,
-            init_ch=cfg.model.diffusion.unet.init_ch,
-            final_ch=cfg.model.diffusion.unet.final_ch,
-            cond_dim=cfg.model.rpg.cond_dim,
-            proto_dim=cfg.model.rnn.prototype_dim,
-            num_res_blocks=cfg.model.diffusion.unet.num_res_blocks,
-            attention_resolutions=cfg.model.diffusion.unet.attention_resolutions,
-            dropout=cfg.model.diffusion.unet.dropout,
-            use_linear_attention=cfg.model.diffusion.unet.use_linear_attention
-        )
+        # 3. 去噪模型模块
+        self.denoiser = get_denoiser(cfg)
         
         # 4. DDPM 模块
         self.diffusion = GaussianDiffusion(
-            denoiser_model=self.unet,
+            denoiser_model=self.denoiser,
             timesteps=cfg.model.diffusion.timesteps,
             beta_scheduler=cfg.model.diffusion.beta_scheduler,
             beta_start=cfg.model.diffusion.beta_start,
@@ -110,10 +101,10 @@ class RPGDiffusion(nn.Module):
             condition: 条件向量 [Batch, CondDim]
             layer_indices: 层索引 [Batch, SeqLen]
             token_indices: Token索引 [Batch, SeqLen]
-            permutation_state: 置换状态索引 [Batch] (可选，用于RPG训练增强)
+            permutation_state: 置换状态索引 [Batch]
             
         Returns:
-            loss_dict: 包含 loss, mse, cos 等
+            loss_dict: 包含 loss, cos 等
         """
         # 1. 获取 Prototypes
         # [Batch, ProtoDim, SeqLen]
@@ -161,7 +152,7 @@ class RPGDiffusion(nn.Module):
         )
         
         # 2. DDPM 采样
-        # 注意: ddpm.sample 会调用 unet, unet 需要 (x_t, t, proto, cond)
+        # 注意: ddpm.sample 会调用 denoiser, denoiser 需要 (x_t, t, proto, cond)
         # prototypes 和 condition 会被自动传递
         samples = self.diffusion.sample(
             proto=prototypes,
@@ -173,31 +164,31 @@ class RPGDiffusion(nn.Module):
         
         return samples
 
-# 测试代码
-if __name__ == "__main__":
-    from omegaconf import OmegaConf
-    import sys
-    sys.path.append("../")
+# # 测试代码
+# if __name__ == "__main__":
+#     from omegaconf import OmegaConf
+#     import sys
+#     sys.path.append("../")
 
-    cfg = OmegaConf.load("../configs/config.yaml")
+#     cfg = OmegaConf.load("../configs/config.yaml")
     
-    # 实例化模型
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    print(f"Using device: {device}")
-    model = RPGDiffusion(cfg).to(device)
+#     # 实例化模型
+#     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+#     print(f"Using device: {device}")
+#     model = RPGDiffusion(cfg).to(device)
     
-    from data.data_loader import create_data_loaders
+#     from data.data_loader import create_data_loaders
     
-    # 创建数据加载器
-    train_loader, val_loader, dataset = create_data_loaders(cfg)
+#     # 创建数据加载器
+#     train_loader, val_loader, dataset = create_data_loaders(cfg)
     
-    # 测试训练前向
-    print("Testing Forward...")
-    batch = next(iter(train_loader))
-    x_0 = batch["tokens"].transpose(1, 2).to(device)
-    cond = batch["condition"].to(device)
-    layer_indices = batch["layer_indices"].to(device)
-    token_indices = batch["token_indices"].to(device)
-    perm_state = batch["perm_state"].to(device)
-    loss_dict = model(x_0, cond, layer_indices, token_indices, perm_state)
-    print(f"Loss: {loss_dict['loss'].item()}")
+#     # 测试训练前向
+#     print("Testing Forward...")
+#     batch = next(iter(train_loader))
+#     x_0 = batch["tokens"].transpose(1, 2).to(device)
+#     cond = batch["condition"].to(device)
+#     layer_indices = batch["layer_indices"].to(device)
+#     token_indices = batch["token_indices"].to(device)
+#     perm_state = batch["perm_state"].to(device)
+#     loss_dict = model(x_0, cond, layer_indices, token_indices, perm_state)
+#     print(f"Loss: {loss_dict['loss'].item()}")

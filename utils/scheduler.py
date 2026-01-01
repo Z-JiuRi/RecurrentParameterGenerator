@@ -7,10 +7,10 @@ from torch.optim import lr_scheduler
 
 def get_lr_scheduler(
     optimizer: Optimizer,
-    **kwargs
+    cfg
 ):
     """
-    根据 kwargs['scheduler_type'] 返回对应的学习率调度器 (lr scheduler)。
+    根据 cfg.train.lr_scheduler 返回对应的学习率调度器 (lr scheduler)。
 
     支持的 scheduler_type：
     - "step"                : StepLR，按固定间隔阶梯式衰减
@@ -24,7 +24,7 @@ def get_lr_scheduler(
     - "const"               : 保持不变
     """
 
-    scheduler_type = kwargs['scheduler_type'].lower()
+    scheduler_type = cfg.train.lr_scheduler.lower()
 
     # 1. StepLR：固定间隔阶梯衰减
     if scheduler_type == "step":
@@ -37,8 +37,8 @@ def get_lr_scheduler(
         - step_size (int)  ：衰减间隔
         - gamma (float)    ：每次衰减倍率，默认 0.5
         """
-        step_size: int = kwargs.get("step_size", 30)
-        gamma: float = kwargs.get("gamma", 0.5)
+        step_size: int = getattr(cfg.train, 'step_size')
+        gamma: float = getattr(cfg.train, 'gamma', 0.5)
         return lr_scheduler.StepLR(optimizer, step_size=step_size, gamma=gamma)
 
     # 2. MultiStepLR：在多处阶梯衰减
@@ -51,8 +51,8 @@ def get_lr_scheduler(
         - milestones (List[int])：衰减的 epoch/step 列表（必须提供）
         - gamma (float)         ：每次衰减倍率，默认 0.5
         """
-        milestones: List[int] = kwargs["milestones"]
-        gamma: float = kwargs.get("gamma", 0.5)
+        milestones: List[int] = getattr(cfg.train, 'milestones')
+        gamma: float = getattr(cfg.train, 'gamma', 0.5)
         return lr_scheduler.MultiStepLR(optimizer, milestones=milestones, gamma=gamma)
 
     # 3. ExponentialLR：指数衰减
@@ -65,7 +65,7 @@ def get_lr_scheduler(
         参数：
         - gamma (float)：衰减因子，0<gamma<1 时衰减
         """
-        gamma: float = kwargs.get("gamma", 0.95)
+        gamma: float = getattr(cfg.train, 'gamma', 0.95)
         return lr_scheduler.ExponentialLR(optimizer, gamma=gamma)
 
     # 4. CosineAnnealingLR：余弦退火
@@ -79,8 +79,8 @@ def get_lr_scheduler(
         - T_max (int)    ：一个完整余弦周期的长度（通常是总 epoch 数）
         - eta_min (float)：最小学习率，默认 0.0
         """
-        T_max: int = kwargs.get("T_max", 50)
-        eta_min: float = kwargs.get("eta_min", 0.0)
+        T_max: int = getattr(cfg.train, 'T_max', 50)
+        eta_min: float = getattr(cfg.train, 'eta_min', 0.0)
         return lr_scheduler.CosineAnnealingLR(optimizer, T_max=T_max, eta_min=eta_min)
 
     # 5. CosineAnnealingWarmRestarts：带重启的余弦退火
@@ -96,9 +96,9 @@ def get_lr_scheduler(
         - T_mult (int)  ：每次重启后周期长度放大倍数，默认 2
         - eta_min (float)：每个周期的最低 lr，默认 0.0
         """
-        T_0: int = kwargs.get("T_0", 10)
-        T_mult: int = kwargs.get("T_mult", 2)
-        eta_min: float = kwargs.get("eta_min", 0.0)
+        T_0: int = getattr(cfg.train, 'T_0', 10)
+        T_mult: int = getattr(cfg.train, 'T_mult', 2)
+        eta_min: float = getattr(cfg.train, 'eta_min', 0.0)
         return lr_scheduler.CosineAnnealingWarmRestarts(
             optimizer, T_0=T_0, T_mult=T_mult, eta_min=eta_min
         )
@@ -115,14 +115,14 @@ def get_lr_scheduler(
         - mode (str)      ："min" 或 "max"，默认 "min"
         - factor (float)  ：每次降低 lr 的倍率，如 0.5
         - patience (int)  ：容忍多少个 epoch 不提升
-        - threshold (float)：认为“有提升”的最小变化
+        - threshold (float)：认为"有提升"的最小变化
         - min_lr (float)  ：lr 下界
         """
-        mode: str = kwargs.get("mode", "min")
-        factor: float = kwargs.get("factor", 0.5)
-        patience: int = kwargs.get("patience", 10)
-        threshold: float = kwargs.get("threshold", 1e-4)
-        min_lr: float = kwargs.get("min_lr", 0.0)
+        mode: str = getattr(cfg.train, 'mode', "min")
+        factor: float = getattr(cfg.train, 'factor', 0.5)
+        patience: int = getattr(cfg.train, 'patience', 10)
+        threshold: float = getattr(cfg.train, 'threshold', 1e-4)
+        min_lr: float = getattr(cfg.train, 'min_lr', 0.0)
 
         return lr_scheduler.ReduceLROnPlateau(
             optimizer,
@@ -153,13 +153,13 @@ def get_lr_scheduler(
         用法：
         - 一般在每个 epoch 结束后调用 scheduler.step()。
         """
-        warmup_epochs = kwargs.get("warmup_epochs", 5)
-        max_epochs = kwargs.get("max_epochs", 100)
-        eta_min = kwargs.get("eta_min", 0.0)
+        warmup_epochs = getattr(cfg.train, 'warmup_epochs', 5)
+        max_epochs = getattr(cfg.train, 'num_epochs', 100)
+        eta_min = getattr(cfg.train, 'eta_min', 1e-8)
 
         # 假设所有 param_group 的 lr 相同
         base_lr = optimizer.param_groups[0]["lr"]
-        warmup_start_lr = kwargs.get("warmup_start_lr", 0.0)
+        warmup_start_lr = getattr(cfg.train, 'warmup_start_lr', 1e-8)
 
         def lr_lambda(current_epoch: int):
             # 阶段 1：线性预热
@@ -185,7 +185,7 @@ def get_lr_scheduler(
         调度方式：
         - 用户指定一个字典：lr_milestones = {epoch: lr_value, ...}
         - 当 current_epoch >= 某个 epoch 时，lr 变为对应的 lr_value；
-        - 如果有多个满足条件的 epoch，取“最大且不超过当前 epoch”的那个；
+        - 如果有多个满足条件的 epoch，取"最大且不超过当前 epoch"的那个；
         - 例如 lr_milestones = {10: 0.01, 30: 0.001}：
             - 0 <= epoch < 10：lr = base_lr（optimizer 初始 lr）
             - 10 <= epoch < 30：lr = 0.01
@@ -197,10 +197,10 @@ def get_lr_scheduler(
             value : 该 epoch 及之后使用的绝对 lr 值
 
         注意：
-        - 这是“绝对值调度”，不是按比例乘法；
+        - 这是"绝对值调度"，不是按比例乘法；
         - 通过 LambdaLR 实现，需要用 base_lr 把绝对 lr 转成倍率。
         """
-        lr_milestones: Dict[int, float] = kwargs["lr_milestones"]
+        lr_milestones: Dict[int, float] = getattr(cfg.train, 'lr_milestones')
         if not lr_milestones:
             raise ValueError("`custom_multi_step` requires non-empty `lr_milestones` dict.")
 

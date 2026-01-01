@@ -72,7 +72,7 @@ class LayerTokenPositionEmbedding(nn.Module):
     def __init__(self, hidden_dim: int, num_layers: int = 4, 
                  token_pe_type: str = "sinusoidal", 
                  pe_fusion_type: str = "add",
-                 max_token_pos: int = 64):
+                 max_token_seq_len: int = 64):
         super().__init__()
         self.hidden_dim = hidden_dim
         self.num_layers = num_layers
@@ -83,9 +83,9 @@ class LayerTokenPositionEmbedding(nn.Module):
         
         # token位置编码
         if token_pe_type == "sinusoidal":
-            self.token_pos_embedding = SinusoidalPositionalEmbedding(hidden_dim, max_len=max_token_pos)
+            self.token_pos_embedding = SinusoidalPositionalEmbedding(hidden_dim, max_len=max_token_seq_len)
         elif token_pe_type == "learnable":
-            self.token_pos_embedding = LearnablePositionalEmbedding(hidden_dim, max_len=max_token_pos)
+            self.token_pos_embedding = LearnablePositionalEmbedding(hidden_dim, max_len=max_token_seq_len)
         else:
             raise ValueError(f"未知的token_pe_type: {token_pe_type}")
         
@@ -149,7 +149,7 @@ class LayerTokenPositionEmbedding(nn.Module):
 #                 "num_layers": 4,
 #                 "token_pe_type": "learnable",
 #                 "pe_fusion_type": "concat",
-#                 "max_token_pos": 64
+#                 "max_token_seq_len": 64
 #             }
 #         }
 #     })

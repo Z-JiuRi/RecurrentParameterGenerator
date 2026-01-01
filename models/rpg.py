@@ -5,6 +5,7 @@ import torch.nn.functional as F
 from typing import Optional, Tuple
 from models.rnn import get_rnn_model
 
+from models.modules import ConditionEmbedding
 
 class RecurrentPrototypeGenerator(nn.Module):
     """
@@ -18,7 +19,7 @@ class RecurrentPrototypeGenerator(nn.Module):
     训练时随机丢弃原型，推理时只有condition
     """
     
-    def __init__(self, cfg, num_seeds: int):
+    def __init__(self, cfg):
         super().__init__()
         self.cfg = cfg
         self.hidden_dim = cfg.model.rpg.hidden_dim
@@ -26,14 +27,10 @@ class RecurrentPrototypeGenerator(nn.Module):
         self.guidance_p = cfg.model.rpg.guidance_p
         
         # 条件嵌入
-        self.condition_embedding = nn.Sequential(
-            nn.Linear(cfg.model.rpg.cond_dim, cfg.model.rpg.hidden_dim),
-            nn.GELU(),
-            nn.Linear(cfg.model.rpg.hidden_dim, cfg.model.rpg.hidden_dim)
-        )
+        self.condition_embedding = ConditionEmbedding(self.cond_dim, self.hidden_dim)
         
         # 置换状态嵌入 (seed嵌入)
-        self.permutation_embedding = nn.Embedding(num_seeds, cfg.model.rpg.hidden_dim)
+        self.permutation_embedding = nn.Embedding(cfg.model.rpg.num_seeds, cfg.model.rpg.hidden_dim)
         
         # 可学习的空嵌入（用于原型丢弃）
         if cfg.model.rpg.learnable_null:
@@ -41,16 +38,9 @@ class RecurrentPrototypeGenerator(nn.Module):
         else:
             self.register_buffer('null_embedding', torch.zeros(1, cfg.model.rpg.hidden_dim)) # (1, hidden_dim)
         
-        # 原型0生成器 (仅条件)
-        self.rnn_input0_generator = nn.Sequential(
+        # 原型前缀生成器
+        self.rnn_prefix_generator = nn.Sequential(
             nn.Linear(cfg.model.rpg.hidden_dim, cfg.model.rpg.hidden_dim),
-            nn.GELU(),
-            nn.Linear(cfg.model.rpg.hidden_dim, cfg.model.rpg.hidden_dim)
-        )
-        
-        # 原型1生成器 (条件 + 置换状态)
-        self.rnn_input1_generator = nn.Sequential(
-            nn.Linear(cfg.model.rpg.hidden_dim * 2, cfg.model.rpg.hidden_dim),
             nn.GELU(),
             nn.Linear(cfg.model.rpg.hidden_dim, cfg.model.rpg.hidden_dim)
         )
@@ -81,6 +71,7 @@ class RecurrentPrototypeGenerator(nn.Module):
         
         # 编码条件
         cond_emb = self.condition_embedding(condition)  # (batch_size, hidden_dim)
+        
         # 根据置空概率随机置空条件嵌入
         drop_mask = torch.rand(batch_size, device=condition.device) < self.guidance_p
         cond_emb = torch.where(
@@ -103,12 +94,10 @@ class RecurrentPrototypeGenerator(nn.Module):
             perm_emb = self.null_embedding.expand(batch_size, -1)  # (batch_size, hidden_dim)
         
         # 生成rnn输入序列0 (仅条件)
-        rnn_input0 = self.rnn_input0_generator(cond_emb)  # (batch_size, hidden_dim)
-        rnn_input0 = rnn_input0.unsqueeze(1) # 扩展成 (batch_size, 1, hidden_dim)
+        rnn_input0 = self.rnn_prefix_generator(cond_emb).unsqueeze(1)  # (batch_size, 1, hidden_dim)
         
-        # 生成rnn输入序列1 (条件 + 置换状态)
-        rnn_input1 = self.rnn_input1_generator(torch.cat([cond_emb, perm_emb], dim=-1))  # (batch_size, hidden_dim)
-        rnn_input1 = rnn_input1.unsqueeze(1) # 扩展成 (batch_size, 1, hidden_dim)
+        # 生成rnn输入序列1 (置换状态)
+        rnn_input1 = self.rnn_prefix_generator(perm_emb).unsqueeze(1)  # (batch_size, 1, hidden_dim)
         
         # 准备RNN输入，将rnn输入序列0和1 concat 到位置编码序列的头部
         combined_input = torch.cat([rnn_input0, rnn_input1, position_emb], dim=1)  # (batch_size, seq_len + 2, hidden_dim)
@@ -148,7 +137,7 @@ class RecurrentPrototypeGenerator(nn.Module):
 #     })
     
 #     # 初始化模型
-#     model = RecurrentPrototypeGenerator(cfg, num_seeds=10)
+#     model = RecurrentPrototypeGenerator(cfg)
     
 #     # 模拟输入
 #     batch_size = 10

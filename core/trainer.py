@@ -38,9 +38,9 @@ class Trainer:
         setup_logger(self.log_dir)
         self.writer = SummaryWriter(log_dir=str(self.log_dir))
 # ==========================================================================================        
-        self.train_loader, self.val_loader = create_data_loaders(cfg)
+        self.train_loader, self.test_loader = create_data_loaders(cfg)
         logger.info(f"[训练]: {len(self.train_loader.dataset)}")
-        logger.info(f"[验证]: {len(self.val_loader.dataset)}")
+        logger.info(f"[测试]: {len(self.test_loader.dataset)}")
 # ==========================================================================================        
         self.model = RPGDiffusion(cfg).to(self.device)
         logger.info(f"[模型参数数量]: {sum(p.numel() for p in self.model.parameters())}")
@@ -50,29 +50,11 @@ class Trainer:
             self.model.parameters(),
             lr=cfg.train.lr,
             weight_decay=cfg.train.weight_decay
-        ) 
+        )
 # ==========================================================================================        
         # 创建学习率调度器
-        if cfg.train.lr_scheduler == 'cosine_warmup':
-            kwargs = {
-                'scheduler_type': cfg.train.lr_scheduler,
-                'warmup_epochs': 0.1 * cfg.train.num_epochs,
-                'max_epochs': cfg.train.num_epochs,
-                'warmup_start_lr': cfg.train.min_lr,
-                'eta_min': cfg.train.min_lr
-            }
-        elif cfg.train.lr_scheduler == 'cosine':
-            kwargs = {
-                'scheduler_type': cfg.train.lr_scheduler,
-                'T_max': cfg.train.num_epochs,
-                'eta_min': cfg.train.min_lr
-            }
-        elif cfg.train.lr_scheduler == 'const':
-            kwargs = {
-                'scheduler_type': cfg.train.lr_scheduler
-            }
-        self.scheduler = get_lr_scheduler(self.optimizer, **kwargs)
-# ==========================================================================================        
+        self.scheduler = get_lr_scheduler(self.optimizer, cfg)
+#==========================================================================================       
         # 混合精度训练
         self.scaler = GradScaler() if cfg.train.use_amp else None
         
@@ -94,11 +76,11 @@ class Trainer:
         pbar = tqdm(self.train_loader, desc=f"[T] Epoch [{self.current_epoch}/{self.cfg.train.num_epochs}]")
         for batch_idx, batch in enumerate(pbar):
             # 移动到设备
-            tokens = batch['tokens'].transpose(1, 2).to(self.device)
-            condition = batch['condition'].to(self.device)
-            perm_state = batch['perm_state'].to(self.device)
-            layer_indices = batch['layer_indices'].to(self.device)
-            token_indices = batch['token_indices'].to(self.device)
+            tokens = batch['tokens'].transpose(1, 2).to(self.device) # [batch_size, seq_len, token_size]
+            condition = batch['condition'].to(self.device) # [batch_size, cond_dim]
+            perm_state = batch['perm_state'].to(self.device) # [batch_size]
+            layer_indices = batch['layer_indices'].to(self.device) # [batch_size, seq_len]
+            token_indices = batch['token_indices'].to(self.device) # [batch_size, seq_len]
             
             # 前向传播
             if self.scaler is not None:
@@ -196,7 +178,7 @@ class Trainer:
         num_batches = 0
         
         with torch.no_grad():
-            pbar = tqdm(self.val_loader, desc=f"[V] Epoch [{self.current_epoch}/{self.cfg.train.num_epochs}]")
+            pbar = tqdm(self.test_loader, desc=f"[V] Epoch [{self.current_epoch}/{self.cfg.train.num_epochs}]")
             for batch_idx, batch in enumerate(pbar):
                 # 移动到设备
                 tokens = batch['tokens'].transpose(1, 2).to(self.device)
@@ -224,7 +206,7 @@ class Trainer:
                 self.writer.add_scalar('val/euclidean', loss_dict['euclidean'].item(), global_step)
                 
                 # 绘图
-                if batch_idx == len(self.val_loader) - 1 and self.current_epoch % self.cfg.train.plot_interval == 0:
+                if batch_idx == len(self.test_loader) - 1 and self.current_epoch % self.cfg.train.plot_interval == 0:
                     pre = loss_dict['pre']
                     tgt = loss_dict['tgt']
                     plot_histogram(pre, tgt, self.hist_dir / f"[V] {self.current_epoch}")
