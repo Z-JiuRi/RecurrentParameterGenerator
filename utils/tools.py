@@ -103,7 +103,7 @@ def z_score(x, mean=None, std=None):
         mean = x.mean()
     if std is None:
         std = x.std()
-    return (x - mean) / std
+    return (x - mean) / std, mean, std
 
 
 def inv_z_score(x, mean, std):

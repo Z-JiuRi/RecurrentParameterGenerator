@@ -11,8 +11,39 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from models.modules import get_beta_scheduler
 
+def linear_beta_scheduler(timesteps: int, beta_start: float = 0.0001, beta_end: float = 0.02) -> torch.Tensor:
+    """线性beta调度"""
+    return torch.linspace(beta_start, beta_end, timesteps)
+
+
+def cosine_beta_scheduler(timesteps: int, s: float = 0.008) -> torch.Tensor:
+    """余弦beta调度"""
+    steps = timesteps + 1
+    x = torch.linspace(0, timesteps, steps)
+    alphas_cumprod = torch.cos(((x / timesteps) + s) / (1 + s) * math.pi * 0.5) ** 2
+    alphas_cumprod = alphas_cumprod / alphas_cumprod[0]
+    betas = 1 - (alphas_cumprod[1:] / alphas_cumprod[:-1])
+    return torch.clip(betas, 0.0001, 0.9999)
+
+
+def sigmoid_beta_scheduler(timesteps: int, beta_start: float = 0.0001, beta_end: float = 0.02) -> torch.Tensor:
+    """Sigmoid beta调度"""
+    betas = torch.linspace(-6, 6, timesteps)
+    betas = torch.sigmoid(betas) * (beta_end - beta_start) + beta_start
+    return betas
+
+
+def get_beta_scheduler(schedule_type: str, timesteps: int, **kwargs) -> torch.Tensor:
+    """获取beta调度"""
+    if schedule_type == "linear":
+        return linear_beta_scheduler(timesteps, **kwargs)
+    elif schedule_type == "cosine":
+        return cosine_beta_scheduler(timesteps)
+    elif schedule_type == "sigmoid":
+        return sigmoid_beta_scheduler(timesteps, **kwargs)
+    else:
+        raise ValueError(f"Unknown beta schedule: {schedule_type}")
 
 def extract(a: torch.Tensor, t: torch.Tensor, x_shape: Tuple[int, ...]) -> torch.Tensor:
     """从a中提取t对应的值，并reshape以便广播"""
@@ -43,7 +74,7 @@ class GaussianDiffusion(nn.Module):
     
     def __init__(
         self,
-        denoiser_model: nn.Module,
+        denoiser: nn.Module,
         timesteps: int = 1000,
         beta_scheduler: str = "cosine",
         beta_start: float = 0.0001,
@@ -52,7 +83,7 @@ class GaussianDiffusion(nn.Module):
     ):
         """
         Args:
-            denoiser_model: 去噪网络
+            denoiser: 去噪网络
             timesteps: 扩散步数
             beta_scheduler: beta调度类型
             beta_start: 线性调度起始值
@@ -61,7 +92,7 @@ class GaussianDiffusion(nn.Module):
         """
         super().__init__()
         
-        self.denoiser_model = denoiser_model
+        self.denoiser = denoiser
         self.timesteps = timesteps
         self.prediction_type = prediction_type
 
@@ -110,12 +141,12 @@ class GaussianDiffusion(nn.Module):
         前向扩散过程：q(x_t | x_0)
         
         Args:
-            x_0: 原始数据 (batch_size, channels, length)
+            x_0: 原始数据 (batch_size, channels, seq_len)
             t: 时间步 (batch_size,)
-            noise: 噪声 (batch_size, channels, length)
+            noise: 噪声 (batch_size, channels, seq_len)
         
         Returns:
-            x_t: 扩散后的样本 (batch_size, channels, length)
+            x_t: 扩散后的样本 (batch_size, channels, seq_len)
         """
         if noise is None:
             noise = torch.randn_like(x_0)
@@ -135,12 +166,12 @@ class GaussianDiffusion(nn.Module):
         从预测的噪声计算x_0
         
         Args:
-            x_t: 扩散后的样本 (batch_size, channels, length)
+            x_t: 扩散后的样本 (batch_size, channels, seq_len)
             t: 时间步 (batch_size,)
-            eps: 预测的噪声 (batch_size, channels, length)
+            eps: 预测的噪声 (batch_size, channels, seq_len)
         
         Returns:
-            x_0: 原始数据 (batch_size, channels, length)
+            x_0: 原始数据 (batch_size, channels, seq_len)
         """
         sqrt_recip_alphas_cumprod_t = extract(self.sqrt_recip_alphas_cumprod, t, x_t.shape)
         sqrt_recipm1_alphas_cumprod_t = extract(self.sqrt_recipm1_alphas_cumprod, t, x_t.shape)
@@ -157,12 +188,12 @@ class GaussianDiffusion(nn.Module):
         从预测的速度计算x_0
         
         Args:
-            x_t: 扩散后的样本 (batch_size, channels, length)
+            x_t: 扩散后的样本 (batch_size, channels, seq_len)
             t: 时间步 (batch_size,)
-            v: 预测的速度 (batch_size, channels, length)
+            v: 预测的速度 (batch_size, channels, seq_len)
         
         Returns:
-            x_0: 原始数据 (batch_size, channels, length)
+            x_0: 原始数据 (batch_size, channels, seq_len)
         """
         sqrt_alphas_cumprod_t = extract(self.sqrt_alphas_cumprod, t, x_t.shape)
         sqrt_one_minus_alphas_cumprod_t = extract(self.sqrt_one_minus_alphas_cumprod, t, x_t.shape)
@@ -179,12 +210,12 @@ class GaussianDiffusion(nn.Module):
         从x_0计算噪声
         
         Args:
-            x_t: 扩散后的样本 (batch_size, channels, length)
+            x_t: 扩散后的样本 (batch_size, channels, seq_len)
             t: 时间步 (batch_size,)
-            x_0: 原始数据 (batch_size, channels, length)
+            x_0: 原始数据 (batch_size, channels, seq_len)
         
         Returns:
-            eps: 预测的噪声 (batch_size, channels, length)
+            eps: 预测的噪声 (batch_size, channels, seq_len)
         """
         sqrt_alphas_cumprod_t = extract(self.sqrt_alphas_cumprod, t, x_t.shape)
         sqrt_one_minus_alphas_cumprod_t = extract(self.sqrt_one_minus_alphas_cumprod, t, x_t.shape)
@@ -201,12 +232,12 @@ class GaussianDiffusion(nn.Module):
         计算v-prediction的目标
         
         Args:
-            x_0: 原始数据 (batch_size, channels, length)
-            noise: 噪声 (batch_size, channels, length)
+            x_0: 原始数据 (batch_size, channels, seq_len)
+            noise: 噪声 (batch_size, channels, seq_len)
             t: 时间步 (batch_size,)
         
         Returns:
-            v: 预测的速度 (batch_size, channels, length)
+            v: 预测的速度 (batch_size, channels, seq_len)
         """
         sqrt_alphas_cumprod_t = extract(self.sqrt_alphas_cumprod, t, x_0.shape)
         sqrt_one_minus_alphas_cumprod_t = extract(self.sqrt_one_minus_alphas_cumprod, t, x_0.shape)
@@ -223,14 +254,14 @@ class GaussianDiffusion(nn.Module):
         计算后验分布 q(x_{t-1} | x_t, x_0) 的均值和方差
         
         Args:
-            x_0: 原始数据 (batch_size, channels, length)
-            x_t: 扩散后的样本 (batch_size, channels, length)
+            x_0: 原始数据 (batch_size, channels, seq_len)
+            x_t: 扩散后的样本 (batch_size, channels, seq_len)
             t: 时间步 (batch_size,)
         
         Returns:
-            posterior_mean: 后验分布的均值 (batch_size, channels, length)
-            posterior_variance: 后验分布的方差 (batch_size, channels, length)
-            posterior_log_variance: 后验分布的对数方差 (batch_size, channels, length)
+            posterior_mean: 后验分布的均值 (batch_size, channels, seq_len)
+            posterior_variance: 后验分布的方差 (batch_size, channels, seq_len)
+            posterior_log_variance: 后验分布的对数方差 (batch_size, channels, seq_len)
         """
         posterior_mean = (
             extract(self.posterior_mean_coef1, t, x_t.shape) * x_0 +
@@ -241,7 +272,7 @@ class GaussianDiffusion(nn.Module):
         
         return posterior_mean, posterior_variance, posterior_log_variance
     
-    def denoiser_model_predictions(
+    def denoiser_predictions(
         self, 
         x_t: torch.Tensor, 
         t: torch.Tensor, 
@@ -252,16 +283,16 @@ class GaussianDiffusion(nn.Module):
         获取模型预测
         
         Args:
-            x_t: 扩散后的样本 (batch_size, channels, length)
+            x_t: 扩散后的样本 (batch_size, channels, seq_len)
             t: 时间步 (batch_size,)
-            proto: 原型 (batch_size, channels, length)
+            proto: 原型 (batch_size, channels, seq_len)
             cond: 条件 (batch_size, cond_dim)
         
         Returns:
-            pred_noise: 预测的噪声 (batch_size, channels, length)
-            pred_x0: 预测的x_0 (batch_size, channels, length)
+            pred_noise: 预测的噪声 (batch_size, channels, seq_len)
+            pred_x0: 预测的x_0 (batch_size, channels, seq_len)
         """
-        model_output = self.denoiser_model(x_t, t, proto, cond)
+        model_output = self.denoiser(x_t, t, proto, cond)
         
         if self.prediction_type == "eps":
             pred_noise = model_output
@@ -292,18 +323,18 @@ class GaussianDiffusion(nn.Module):
         计算反向过程 p(x_{t-1} | x_t) 的均值和方差
         
         Args:
-            x_t: 扩散后的样本 (batch_size, channels, length)
+            x_t: 扩散后的样本 (batch_size, channels, seq_len)
             t: 时间步 (batch_size,)
-            proto: 原型 (batch_size, channels, length)
+            proto: 原型 (batch_size, channels, seq_len)
             cond: 条件 (batch_size, cond_dim)
         
         Returns:
-            model_mean: 模型预测的均值 (batch_size, channels, length)
-            posterior_variance: 后验分布的方差 (batch_size, channels, length)
-            posterior_log_variance: 后验分布的对数方差 (batch_size, channels, length)
-            pred_x0: 预测的x_0 (batch_size, channels, length)
+            model_mean: 模型预测的均值 (batch_size, channels, seq_len)
+            posterior_variance: 后验分布的方差 (batch_size, channels, seq_len)
+            posterior_log_variance: 后验分布的对数方差 (batch_size, channels, seq_len)
+            pred_x0: 预测的x_0 (batch_size, channels, seq_len)
         """
-        pred_noise, pred_x0 = self.denoiser_model_predictions(x_t, t, proto, cond)
+        pred_noise, pred_x0 = self.denoiser_predictions(x_t, t, proto, cond)
         
         model_mean, posterior_variance, posterior_log_variance = self.q_posterior_mean_variance(
             x_0=pred_x0, x_t=x_t, t=t
@@ -323,13 +354,13 @@ class GaussianDiffusion(nn.Module):
         单步采样
         
         Args:
-            x_t: 扩散后的样本 (batch_size, channels, length)
+            x_t: 扩散后的样本 (batch_size, channels, seq_len)
             t: 时间步 (batch_size,)
-            proto: 原型 (batch_size, channels, length)
+            proto: 原型 (batch_size, channels, seq_len)
             cond: 条件 (batch_size, cond_dim)
         
         Returns:
-            pred_x_prev: 预测的上一个时间步的样本 (batch_size, channels, length)
+            pred_x_prev: 预测的上一个时间步的样本 (batch_size, channels, seq_len)
         """
         b = x_t.shape[0]
         
@@ -356,13 +387,13 @@ class GaussianDiffusion(nn.Module):
         完整的采样循环
         
         Args:
-            shape: 样本形状 (batch_size, channels, length)
-            proto: 原型 (batch_size, channels, length)
+            shape: 样本形状 (batch_size, channels, seq_len)
+            proto: 原型 (batch_size, channels, seq_len)
             cond: 条件 (batch_size, cond_dim)
             return_intermediates: 是否返回中间结果
         
         Returns:
-            x: 采样结果 (batch_size, channels, length)
+            x: 采样结果 (batch_size, channels, seq_len)
             intermediates: 中间结果列表 (仅当return_intermediates=True时返回)
         """
         device = self.betas.device
@@ -398,15 +429,15 @@ class GaussianDiffusion(nn.Module):
         DDIM采样
         
         Args:
-            shape: 样本形状 (batch_size, channels, length)
-            proto: 原型 (batch_size, channels, length)
+            shape: 样本形状 (batch_size, channels, seq_len)
+            proto: 原型 (batch_size, channels, seq_len)
             cond: 条件 (batch_size, cond_dim)
             ddim_steps: DDIM步数 (int)
             eta: DDIM随机性参数 (float)
             return_intermediates: 是否返回中间结果 (bool)
         
         Returns:
-            x: 采样结果 (batch_size, channels, length)
+            x: 采样结果 (batch_size, channels, seq_len)
             intermediates: 中间结果列表 (仅当return_intermediates=True时返回)
         """
         device = self.betas.device
@@ -425,7 +456,7 @@ class GaussianDiffusion(nn.Module):
         for time, time_prev in time_pairs:
             t = torch.full((b,), time, device=device, dtype=torch.long)
             
-            pred_noise, pred_x0 = self.denoiser_model_predictions(x, t, proto, cond)
+            pred_noise, pred_x0 = self.denoiser_predictions(x, t, proto, cond)
             
             if time_prev < 0:
                 x = pred_x0
@@ -463,7 +494,7 @@ class GaussianDiffusion(nn.Module):
         
         Args:
             batch_size: 批大小 (int)
-            proto: 原型 (batch_size, channels, length)
+            proto: 原型 (batch_size, channels, seq_len)
             cond: 条件，shape: [batch_size, cond_dim]
             seq_len: 序列长度 (int)
             channels: 通道数 (int)
@@ -495,7 +526,7 @@ class GaussianDiffusion(nn.Module):
         Args:
             x_0: 原始数据，shape: [batch_size, channels, seq_len]
             t: 时间步，shape: [batch_size]
-            proto: 原型 (batch_size, channels, length)
+            proto: 原型 (batch_size, channels, seq_len)
             cond: 条件，shape: [batch_size, cond_dim]
             noise: 噪声，shape: [batch_size, channels, seq_len]
         
@@ -509,7 +540,7 @@ class GaussianDiffusion(nn.Module):
         x_t = self.q_sample(x_0, t, noise)
         
         # 模型预测
-        model_output = self.denoiser_model(x_t, t, proto, cond)
+        model_output = self.denoiser(x_t, t, proto, cond)
         
         # 计算目标
         if self.prediction_type == "eps":
@@ -554,7 +585,7 @@ class GaussianDiffusion(nn.Module):
         
         Args:
             x_0: 原始数据，shape: [batch_size, channels, seq_len]
-            proto: 原型 (batch_size, channels, length)
+            proto: 原型 (batch_size, channels, seq_len)
             cond: 条件，shape: [batch_size, cond_dim]
             noise: 噪声，shape: [batch_size, channels, seq_len]
         

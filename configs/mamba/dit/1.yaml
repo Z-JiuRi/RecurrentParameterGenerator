@@ -1,0 +1,92 @@
+# config.yaml
+data:
+  data_dir: /home/hujiacong/zxd/datasets/lora
+  stats_file: data/stats.pth
+  ori_shape: 
+    a1: [2, 64]
+    b1: [2048, 2]
+    a2: [2, 2048]
+    b2: [64, 2]
+  token_size: 128
+  loader:
+    device: cuda:6
+    batch_size: 16
+    num_workers: 8
+    num_seeds: 3
+
+model:
+  rpg:
+    hidden_dim: 128       # 原型(Prototype)的维度
+    cond_dim: 512         # 外部条件(pth文件)的维度
+    proto_drop: 0.1       # 原型丢弃概率
+    learnable_null: true  # 是否使用可学习的空 Embedding
+    num_seeds: 3
+    
+  position:
+    token_pe_type: "learnable"  # "sinusoidal" 或 "learnable"
+    pe_fusion_type: "concat"     # "add" 或 "concat"
+    max_layers: 4
+    max_tokens: 32             # 每层最大token数，根据数据计算
+  
+  rnn:
+    type: "mamba"      # 可选: mamba, lstm, gru, transformer
+    num_layers: 4
+    dropout: 0.0
+
+    # lstm, gru 配置
+    bidirectional: True
+    
+    # transformer 配置
+    head: 8
+    dim_feedforward: 2048
+    
+    # mamba 配置
+    d_state: 16
+    d_conv: 4
+    expand: 2
+  
+  diffusion:
+    model_type: "dit"        # "unet" 或 "transformer"
+    timesteps: 1000
+    beta_scheduler: "cosine"  # linear, cosine
+    beta_start: 1e-4
+    beta_end: 0.02
+    prediction_type: "x"     # eps, v, x
+    
+    unet:
+      layer_channels: [128, 256, 256]
+      num_res_blocks: 2
+      attention_resolutions: [16]
+      dropout: 0.1
+      use_scale_shift_norm: true
+      use_linear_attention: true
+      
+    transformer:
+      depth: 4
+      heads: 8
+      dim_feedforward: 2048
+      dropout: 0.1
+      use_pos_emb: true
+
+train:
+  seed: 5
+  num_epochs: 10000
+
+  lr_scheduler: cosine_warmup
+  lr: 5e-4
+  min_lr: 1e-8
+  warmup_epochs: 1000
+  warmup_start_lr: 1e-8
+  eta_min: 1e-8
+
+  grad_clip: 1.0
+  weight_decay: 1e-5
+  exp_dir: exps/mamba/dit/1
+  use_ema: true
+  ema_decay: 0.9999
+  plot_interval: 100  # 每200个epoch绘制一次损失图
+  test_interval: 100  # 每100个epoch测试一次模型
+
+inference:
+  checkpoint_path: exps/mamba/dit/1/checkpoints/best.pt
+  output_dir: exps/mamba/dit/1/inference

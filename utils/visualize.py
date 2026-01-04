@@ -243,8 +243,8 @@ def plot_heatmap(pre,
         ori = ori[torch.randint(0, ori.size(0), (1,)).item()]
 
     # 去除中间维度
-    pre_data = pre.detach().cpu().squeeze()
-    ori_data = ori.detach().cpu().squeeze()
+    pre_data = pre.T.detach().cpu().squeeze()
+    ori_data = ori.T.detach().cpu().squeeze()
     diff_data = pre_data - ori_data
 
     # 为每个子图设置独立的对称颜色范围

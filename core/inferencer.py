@@ -9,7 +9,7 @@ from typing import Dict, Optional, List, Tuple, Any
 
 
 from data.data_loader import LoRADataset
-from models.rpg_diffusion import RPGDiffusion
+from models.rpg import RecurrentParameterGenerator
 
 
 class Inferencer:
@@ -21,16 +21,24 @@ class Inferencer:
         
         # 模型
         print("初始化模型...")
-        self.model = RPGDiffusion(cfg).to(self.device)
+        self.model = RecurrentParameterGenerator(cfg).to(self.device)
         
         # 加载检查点
-        self.load_checkpoint(cfg.inference.checkpoint_path)
+        ckpt_path = getattr(self.cfg.inference, 'checkpoint_path', None)
+        if ckpt_path is None:
+            ckpt_path = self.cfg.train.exp_dir + "/ckpts/best.pt"
+        if not os.path.exists(ckpt_path):
+            alt_path = os.path.join(self.cfg.train.exp_dir, "ckpts", "best.pt")
+            ckpt_path = alt_path if os.path.exists(alt_path) else ckpt_path
+        self.load_checkpoint(ckpt_path)
         
+        token_size = self.cfg.data.token_size
+        ori_shape = self.cfg.data.ori_shape
         self.num_tokens_per_layer = {
-            'a1': 2,    # (2*64)/64 = 2 tokens
-            'b1': 64,   # (2048*2)/64 = 64 tokens
-            'a2': 64,   # (2*2048)/64 = 64 tokens
-            'b2': 2     # (64*2)/64 = 2 tokens
+            'a1': ori_shape['a1'][0] * ori_shape['a1'][1] // token_size,
+            'b1': ori_shape['b1'][0] * ori_shape['b1'][1] // token_size,
+            'a2': ori_shape['a2'][0] * ori_shape['a2'][1] // token_size,
+            'b2': ori_shape['b2'][0] * ori_shape['b2'][1] // token_size
         }
         
         self.layerid_indices = {
@@ -216,6 +224,8 @@ class Inferencer:
         print("开始推理...")
         
         # 从文件加载条件并生成
+        if not hasattr(self.cfg.inference, 'condition_path'):
+            return
         condition = torch.load(self.cfg.inference.condition_path, weights_only=False)
         lora_matrices = self.generate_from_condition(condition)
         torch.save(lora_matrices, os.path.join(self.output_dir, "01105.pth"))

@@ -1,158 +1,178 @@
-# models/rpg.py 根据条件，置换状态和位置编码生成原型
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from typing import Optional, Tuple
-from models.rnn import get_rnn_model
+from typing import Optional, Dict, Tuple, Any
 
-from models.modules import ConditionEmbedding
+from models.prototype.prototype import PrototypeGenerator
+from models.diffusion.ddpm import GaussianDiffusion
+from models.diffusion.denoiser import get_denoiser
+from models.embedding import LayerTokenPositionEmbedding
 
-class RecurrentPrototypeGenerator(nn.Module):
+
+class RecurrentParameterGenerator(nn.Module):
     """
-    RPG原型生成器
+    端到端的 RecurrentParameterGenerator 模型
     
-    生成流程:
-    1. condition -> 原型0
-    2. condition + permutation_state -> 原型1
-    3. 位置编码 -> 原型2...原型N (通过RNN)
+    包含模块:
+    1. PositionEmbedding: 生成层/Token位置编码
+    2. Prototype Generator: 生成每个Token对应的Prototype
+    3. denoiser_model: 扩散模型的去噪网络，接收 (x_t, t, proto, cond)
+    4. DDPM: 控制扩散过程
     
-    训练时随机丢弃原型，推理时只有condition
+    forward:
+        Args:
+            x_0 (torch.Tensor): 初始输入，形状 (batch_size, channels, seq_len)
+            cond (torch.Tensor): 条件输入，形状 (batch_size, cond_dim)
+            layer_idx (torch.Tensor): 层索引，形状 (batch_size, seq_len)
+            token_idx (torch.Tensor): Token索引，形状 (batch_size, seq_len)
+            perm_state_indices (torch.Tensor): 置换状态索引，形状 (batch_size,)
+        
+        Returns:
+            torch.Tensor: 去噪后的输出，形状 (batch_size, channels, seq_len)
     """
     
     def __init__(self, cfg):
         super().__init__()
         self.cfg = cfg
-        self.hidden_dim = cfg.model.rpg.hidden_dim
-        self.cond_dim = cfg.model.rpg.cond_dim
-        self.guidance_p = cfg.model.rpg.guidance_p
         
-        # 条件嵌入
-        self.condition_embedding = ConditionEmbedding(self.cond_dim, self.hidden_dim)
-        
-        # 置换状态嵌入 (seed嵌入)
-        self.permutation_embedding = nn.Embedding(cfg.model.rpg.num_seeds, cfg.model.rpg.hidden_dim)
-        
-        # 可学习的空嵌入（用于原型丢弃）
-        if cfg.model.rpg.learnable_null:
-            self.null_embedding = nn.Parameter(torch.randn(1, cfg.model.rpg.hidden_dim)) # (1, hidden_dim)
-        else:
-            self.register_buffer('null_embedding', torch.zeros(1, cfg.model.rpg.hidden_dim)) # (1, hidden_dim)
-        
-        # 原型前缀生成器
-        self.rnn_prefix_generator = nn.Sequential(
-            nn.Linear(cfg.model.rpg.hidden_dim, cfg.model.rpg.hidden_dim),
-            nn.GELU(),
-            nn.Linear(cfg.model.rpg.hidden_dim, cfg.model.rpg.hidden_dim)
+        # 1. 位置编码模块
+        self.pos_embedding = LayerTokenPositionEmbedding(
+            hidden_dim=cfg.model.rpg.hidden_dim,
+            token_pe_type=cfg.model.position.token_pe_type,
+            pe_fusion_type=cfg.model.position.pe_fusion_type,
+            max_layers=cfg.model.position.max_layers,
+            max_tokens=cfg.model.position.max_tokens
         )
         
-        # RNN用于生成后续原型 # FIXME: 为rnn设计初始隐藏状态
-        self.rnn = get_rnn_model(cfg)
-        
-        # 原型投影层 (将RNN输出投影到原型维度)
-        self.prototype_proj = nn.Linear(
-            cfg.model.rpg.hidden_dim, 
-            cfg.model.rnn.prototype_dim
+        # 2. 原型生成模块
+        self.proto_generator = PrototypeGenerator(
+            hidden_dim=cfg.model.rpg.hidden_dim,
+            cond_dim=cfg.model.rpg.cond_dim,
+            proto_drop=cfg.model.rpg.proto_drop,
+            num_seeds=cfg.model.rpg.num_seeds,
+            learnable_null=cfg.model.rpg.learnable_null,
+            rnn_type=cfg.model.rnn.type,
+            num_layers=cfg.model.rnn.num_layers,
+            dropout=cfg.model.rnn.dropout,
+            bidirectional=cfg.model.rnn.bidirectional,
+            nhead=cfg.model.rnn.head,
+            dim_feedforward=cfg.model.rnn.dim_feedforward,
+            d_state=cfg.model.rnn.d_state,
+            d_conv=cfg.model.rnn.d_conv,
+            expand=cfg.model.rnn.expand,
         )
-    
-    def forward(self, condition: torch.Tensor, 
-                permutation_state: Optional[torch.Tensor] = None,
-                position_emb: Optional[torch.Tensor] = None
-        ) -> torch.Tensor:
+        
+        # 3. 去噪模型模块
+        self.denoiser = get_denoiser(cfg)
+        
+        # 4. DDPM 模块
+        self.diffusion = GaussianDiffusion(
+            denoiser=self.denoiser,
+            timesteps=cfg.model.diffusion.timesteps,
+            beta_scheduler=cfg.model.diffusion.beta_scheduler,
+            beta_start=cfg.model.diffusion.beta_start,
+            beta_end=cfg.model.diffusion.beta_end,
+            prediction_type=cfg.model.diffusion.prediction_type
+        )
+
+    def get_prototypes(
+        self,
+        condition: torch.Tensor,
+        layer_indices: torch.Tensor,
+        token_indices: torch.Tensor,
+        permutation_state_indices: Optional[torch.Tensor] = None
+    ) -> torch.Tensor:
         """
+        辅助函数：生成Prototypes
+        """
+        # 生成位置编码
+        pos_emb = self.pos_embedding(layer_indices, token_indices)
+        
+        # 生成Prototypes
+        # pos_emb: (batch, seq_len, hidden_dim)
+        # prototypes: (batch, prototype_dim, seq_len) - 内部已经做了transpose
+        prototypes = self.proto_generator(
+            condition=condition,
+            permutation_state_indices=permutation_state_indices,
+            position_emb=pos_emb
+        )
+        return prototypes
+
+    def forward(
+        self, 
+        x_0: torch.Tensor, 
+        condition: torch.Tensor,
+        layer_indices: torch.Tensor,
+        token_indices: torch.Tensor,
+        permutation_state_indices: Optional[torch.Tensor] = None
+    ) -> Dict[str, torch.Tensor]:
+        """
+        训练前向传播
+        
         Args:
-            condition: (batch_size, cond_dim)
-            permutation_state: (batch_size,) 训练时提供，推理时为None
-            position_emb: (batch_size, seq_len, hidden_dim) 位置编码
+            x_0 (torch.Tensor): 目标数据，形状 (batch_size, channels, seq_len)
+            condition (torch.Tensor): 条件向量，形状 (batch_size, cond_dim)
+            layer_indices (torch.Tensor): 层索引，形状 (batch_size, seq_len)
+            token_indices (torch.Tensor): Token索引，形状 (batch_size, seq_len)
+            permutation_state_indices (Optional[torch.Tensor]): 置换状态索引，形状 (batch_size,)
             
         Returns:
-            prototypes: (batch_size, seq_len, prototype_dim)
+            Dict[str, torch.Tensor]: 包含 loss, cos 等指标
         """
-        batch_size = condition.shape[0]
+        # 1. 获取 Prototypes
+        # [Batch, ProtoDim, SeqLen]
+        prototypes = self.get_prototypes(condition, layer_indices, token_indices, permutation_state_indices)
         
-        # 编码条件
-        cond_emb = self.condition_embedding(condition)  # (batch_size, hidden_dim)
-        
-        # 根据置空概率随机置空条件嵌入
-        drop_mask = torch.rand(batch_size, device=condition.device) < self.guidance_p
-        cond_emb = torch.where(
-            drop_mask.view(-1, 1),
-            self.null_embedding.expand(batch_size, -1),
-            cond_emb
+        # 2. 计算 DDPM Loss
+        # 这里会将 prototypes 作为条件传入 UNet
+        loss_dict = self.diffusion(
+            x_0=x_0,
+            proto=prototypes,
+            cond=condition,
+            noise=None # 自动生成噪声
         )
         
-        # 编码置换状态
-        if permutation_state is not None: # 训练模式：有置换状态
-            perm_emb = self.permutation_embedding(permutation_state)  # (batch_size, hidden_dim)
-            # 再随机置空置换状态嵌入
-            drop_mask = torch.rand(batch_size, device=condition.device) < self.guidance_p
-            perm_emb = torch.where(
-                drop_mask.view(-1, 1),
-                self.null_embedding.expand(batch_size, -1),
-                perm_emb
-            )
-        else: # 推理模式：没有置换状态，置换状态使用null_embedding替代，然后再与条件拼接
-            perm_emb = self.null_embedding.expand(batch_size, -1)  # (batch_size, hidden_dim)
-        
-        # 生成rnn输入序列0 (仅条件)
-        rnn_input0 = self.rnn_prefix_generator(cond_emb).unsqueeze(1)  # (batch_size, 1, hidden_dim)
-        
-        # 生成rnn输入序列1 (置换状态)
-        rnn_input1 = self.rnn_prefix_generator(perm_emb).unsqueeze(1)  # (batch_size, 1, hidden_dim)
-        
-        # 准备RNN输入，将rnn输入序列0和1 concat 到位置编码序列的头部
-        combined_input = torch.cat([rnn_input0, rnn_input1, position_emb], dim=1)  # (batch_size, seq_len + 2, hidden_dim)
-        
-        rnn_output = self.rnn(combined_input)  # (batch_size, seq_len + 2, hidden_dim)
-        
-        # 投影到原型维度
-        prototypes = self.prototype_proj(rnn_output)  # (batch_size, seq_len + 2, prototype_dim)
-        
-        # 只返回位置编码序列对应的原型
-        return prototypes[:, 2:, :].transpose(1, 2)  # (batch_size, prototype_dim, seq_len)
+        return loss_dict
 
-# # 测试代码
-# if __name__ == "__main__":
-#     from omegaconf import OmegaConf
-    
-#     # 加载配置
-#     cfg = OmegaConf.create({
-#         "model": {
-#             "rpg": {
-#                 "cond_dim": 512,
-#                 "hidden_dim": 512,
-#                 "guidance_p": 0.1,
-#                 "learnable_null": True
-#             },
-#             "rnn": {
-#                 "type": "GRU",
-#                 "prototype_dim": 128,
-#             },
-#             "gru": {
-#                 "hidden_dim": 512,
-#                 "num_layers": 2,
-#                 "bidirectional": True,
-#                 "dropout": 0.1
-#             }
-#         }
-#     })
-    
-#     # 初始化模型
-#     model = RecurrentPrototypeGenerator(cfg)
-    
-#     # 模拟输入
-#     batch_size = 10
-#     cond_dim = cfg.model.rpg.cond_dim
-#     seq_len = 5
-    
-#     condition = torch.randn(batch_size, cond_dim)
-#     permutation_state = torch.randint(0, 10, (batch_size,))
-#     position_emb = torch.randn(batch_size, seq_len, cfg.model.rpg.hidden_dim)
-    
-#     # 前向传播
-#     prototypes = model(
-#         condition=condition,
-#         # permutation_state=permutation_state,
-#         position_emb=position_emb
-#     )
-    
-#     print(f"Output shape: {prototypes.shape}")  # 应输出 (batch_size, seq_len, prototype_dim)
+    @torch.no_grad()
+    def sample(
+        self,
+        condition: torch.Tensor,
+        layer_indices: torch.Tensor,
+        token_indices: torch.Tensor,
+        use_ddim: bool = False,
+        ddim_steps: int = 50,
+        eta: float = 0.0
+    ) -> torch.Tensor:
+        """
+        推理/采样函数
+        
+        Args:
+            condition (torch.Tensor): 条件向量，形状 (batch_size, cond_dim)
+            layer_indices (torch.Tensor): 目标生成的层索引，形状 (batch_size, seq_len)
+            token_indices (torch.Tensor): 目标生成的Token索引，形状 (batch_size, seq_len)
+            use_ddim (bool): 是否使用DDIM加速
+            
+        Returns:
+            torch.Tensor: 生成的数据，形状 (batch_size, channels, seq_len)
+        """
+        # 1. 获取 Prototypes (推理模式下 permutation_state_indices 为 None)
+        prototypes = self.get_prototypes(
+            condition=condition,
+            layer_indices=layer_indices,
+            token_indices=token_indices,
+            permutation_state_indices=None
+        )
+        
+        # 2. DDPM 采样
+        # 注意: ddpm.sample 会调用 denoiser, denoiser 需要 (x_t, t, proto, cond)
+        # prototypes 和 condition 会被自动传递
+        samples = self.diffusion.sample(
+            proto=prototypes,
+            cond=condition,
+            use_ddim=use_ddim,
+            ddim_steps=ddim_steps,
+            eta=eta
+        )
+        
+        return samples
